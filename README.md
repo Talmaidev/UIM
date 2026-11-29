@@ -29,9 +29,9 @@ This README uses these words with exactly one meaning:
 | `zcsr_uim_component` | Smallest UI component manager: component registry, component instance, lifecycle, properties, plus the pure-value input modules (input scale, editable text, selection). It defines no page/node document API and has no unresolved page/node references. | `uim_component_manager.h`, `uim_component_manager_lifecycle.h`, `uim_component_registry.h`, `uim_input_scale.h`, `uim_text_input.h`, `uim_game_dpi.h`, `uim_selection.h` |
 | `zcsr_uim_document` | UI page/node document, layout, persistence, presets and document-facing runtime queries. It links `zcsr_uim_component`. | `uim_component_manager.h` (page/node section), `uim_component_manager_presets.h`, `uim_component_runtime.h` |
 | `zcsr_uim_project` | `.uireproj`/`.uiproj` UI project and asset registry. It links the `zcsr_uim` facade. | `uim_project.h`, `uim_asset_registry.h`, `uim_file_service.h` |
-| `zcsr_ui_page_manager` | Legacy target name. The canonical concept is **setting page container**: it creates, finds, destroys and shows/hides setting page instances. It is not a route stack and has no open/back/current. It does not own menu or component types. | `zcsr_ui_page_manager/page_manager.h`, `ui_game_settings.h` |
-| `zcsr_ui_menu` | Reusable menu component built only when the consumer provides `zcsr_ui`. Menu is not a setting page and the page manager never calls it. | `zcsr_ui_page_manager/ui_menu.h` |
-| `zcsr_uim_zcsr_bridge` | The only tested path that renders a UI document through `zcsr_ui`. Built only when the consumer provides `zcsr_ui`. | `uim_zcsr_runtime_bridge.h` |
+| `zcsr_ui_page_manager` | Legacy target name. The canonical concept is **setting page container**: it creates, finds, destroys and shows/hides setting page instances. It is not a route stack and has no open/back/current. It does not own menu or component types. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/page_manager.h`, `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_game_settings.h` |
+| `zcsr_ui_menu` | Reusable menu component built only when the consumer provides `zcsr_ui`. Menu is not a setting page and the page manager never calls it. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_menu.h` |
+| `zcsr_uim_zcsr_bridge` | The only tested path that renders a UI document through `zcsr_ui`. Built only when the consumer provides `zcsr_ui`. | `integrations/zcsr/uim_zcsr_runtime_bridge.h` |
 | `zcsr_uim_page_view` | Shared UI document to ZCSR page renderer (`uim_page_view.c` + `uim_page_render.c`). Built only when the consumer provides `zcsr_ui`. | `uim_page_view.h`, `uim_page_render.h` |
 
 `zcsr_uim_component` and `zcsr_uim_document` have explicit source lists. Do not
@@ -160,9 +160,9 @@ parent does not turn on `CXX` or require a C++ compiler.
 Standalone UIM (no consumer supplying `zcsr_ui`):
 
 ```bat
-cmake -S . -B ..\zcsr-build\UIM\main -G "Visual Studio 18 2026" -A x64
-cmake --build ..\zcsr-build\UIM\main --config Release
-ctest --test-dir ..\zcsr-build\UIM\main -C Release --output-on-failure
+cmake -S . -B ..\..\build\zcsr\UIM\main -G "Visual Studio 18 2026" -A x64
+cmake --build ..\..\build\zcsr\UIM\main --config Release
+ctest --test-dir ..\..\build\zcsr\UIM\main -C Release --output-on-failure
 ```
 
 Consumer build (runtime or editor) adds UIM with `add_subdirectory()` and

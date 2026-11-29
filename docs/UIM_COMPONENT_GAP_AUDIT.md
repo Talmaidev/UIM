@@ -1,5 +1,7 @@
 # UIM 能力审计与编辑器缺口补齐报告
 
+> 历史快照（审计日期 2026-11-24）。本文中的测试数、头文件数、行号和路径均为审计当时的数据；当前能力与测试数以 `README.md` / `CHANGES.txt` 为准。
+
 - 审计对象：`C:\Users\chen\Documents\GitHub\UIM`（C11 UI 最小件库，Windows，CMake + VS 2026）
 - 消费方 A：`C:\Users\chen\Documents\GitHub\zcsr_editor`（C++/ImGui 编辑器宿主 + 共享 C11 kernel）
 - 消费方 B：`C:\Users\chen\Documents\PVZ`（C11 + 自有 GL 编辑器壳 `pvzeditor`）
