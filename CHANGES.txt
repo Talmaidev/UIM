@@ -89,4 +89,4 @@ scope
   extend tests/test_cpp_consumer.cpp to instantiate the new headers from C++
 - deferred to consumers / out of UIM scope: color picker palette, docking
   workspace, drag-drop payload types, status-bar text slots (see
-  docs/UIM_COMPONENT_GAP_AUDIT.md)
+  docs/archive/UIM_COMPONENT_GAP_AUDIT.md)
