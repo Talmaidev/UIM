@@ -139,8 +139,8 @@ widths are unchanged; CJK is now counted per glyph instead of three bytes.
 
 ## C++ consumption
 
-UIM is a C11 library (`LANGUAGES C`), but its public headers are also consumed
-from C++ (the editor is a C++ translation unit). Two rules keep that safe:
+UIM is a C17 library (`LANGUAGES C`), but its public headers are also consumed
+from C++ by the editor's thin S1 `imgui_c_bridge` translation layer. Two rules keep that safe:
 
 - every public declaration sits inside `extern "C"`; a C++ caller links the
   same unmangled symbols as a C caller;
