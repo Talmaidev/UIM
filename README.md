@@ -45,7 +45,7 @@ API for source compatibility, but those symbols are compiled only into
 
 ## Input contracts
 
-Four pure modules live in `zcsr_uim_component`; all are dependency-free and
+Pure modules live in `zcsr_uim_component`; all are dependency-free and
 usable by runtime, editor or any consumer without linking a window or a
 renderer.
 
