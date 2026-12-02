@@ -72,7 +72,7 @@ project(zcsr_uim VERSION 1.0.0 LANGUAGES C)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 if(MSVC)
   add_compile_options(/utf-8)
