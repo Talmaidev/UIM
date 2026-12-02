@@ -48,6 +48,10 @@ typedef struct {
     int64_t target_page;
 } PageRule;
 
+/* 默认 tag 字面量连同终止符必须完整装进 tag[64]；容量不足时在编译期失败。 */
+_Static_assert(sizeof("enemy") <= sizeof(((const PageRule *)0)->tag),
+               "PageRule.tag too small for the default \"enemy\" tag");
+
 static PageNodeSnapshot *g_snapshots = NULL;
 static size_t g_snapshot_count = 0u;
 static UIM_ComponentManager *g_snapshot_manager = NULL;
@@ -132,7 +136,7 @@ static bool page_node_rule(UIM_ComponentManager *manager, uim_NodeId node_id, Pa
     memset(out, 0, sizeof(*out));
     out->amount = 1;
     out->radius = 200.0;
-    strcpy(out->tag, "enemy");
+    snprintf(out->tag, sizeof(out->tag), "%s", "enemy");
     instance = page_find_component(manager, node_id, uim_COMPONENT_RULE);
     if (instance == 0u) return false;
     if (page_prop_int(manager, instance, uim_PROPERTY_TRIGGER, &v)) out->trigger = v;
