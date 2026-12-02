@@ -324,8 +324,8 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(atoms_stress_test PRIVATE m)
 endif()
 
-# C++ consumption contract: UIM is C11, but its public headers are included by
-# C++ consumers (the editor). Build this only when UIM is the top-level project
+# C++ consumption contract: UIM is C17, but its public headers are included by
+# the editor's S1 C++ bridge. Build this only when UIM is the top-level project
 # so adding UIM to a pure-C parent never turns on a C++ language requirement.
 set(ZCSR_UIM_CPP_TEST_AVAILABLE OFF)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
