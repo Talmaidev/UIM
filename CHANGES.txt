@@ -87,6 +87,5 @@ scope
 - extend tests/test_atoms.c with one contract section per new atom; extend
   tests/test_atoms_stress.c with clamped numeric and splitter-ratio invariants;
   extend tests/test_cpp_consumer.cpp to instantiate the new headers from C++
-- deferred to consumers / out of UIM scope: color picker palette, docking
-  workspace, drag-drop payload types, status-bar text slots (see
-  docs/archive/UIM_COMPONENT_GAP_AUDIT.md)
+- consumer-owned: color picker palette, docking workspace, drag-drop payload
+  types, status-bar text slots

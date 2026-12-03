@@ -133,6 +133,8 @@ Cross-atom edges are only header includes: `theme` -> `color`, `scroll` ->
 `layout`, `text_layout` -> `types` + `ZCSR_ENGINE_INCLUDE` (the UTF-8 decoder
 lives in `zcsr/ui_text_edit.h` so there is exactly one decoder in the tree).
 
+Layout atom architecture and formulas: `docs/LAYOUT_ARCHITECTURE.md`.
+
 The settings page no longer keeps its private `strlen * 8 * scale` width helper
 or its space-only wrapper: it calls `uim_text_measure` / `uim_text_wrap`. ASCII
 widths are unchanged; CJK is now counted per glyph instead of three bytes.
