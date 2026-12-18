@@ -1,5 +1,5 @@
 #include "uim_zcsr_runtime_bridge.h"
-#include "zcsr/camera3d.h"
+#include "zcsr/camera_3d_persp.h"
 #include "zcsr/ui_toggle.h"
 #include "zcsr/ui_slider.h"
 #include "zcsr/ui_button.h"
@@ -332,17 +332,17 @@ static bool bridge_project_3d_page_rect(const UIM_ComponentManager* manager, uim
                                         uim_Rect* out_rect) {
     float page_w = 960.0f, page_h = 600.0f;
     float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
-    zcsr_camera3d camera;
+    zcsr_camera_3d_persp camera;
     float world_w, world_h;
     if (out_rect == NULL || transform == NULL) return false;
     world_w = fabsf(transform->scale[0]) * 120.0f;
     world_h = fabsf(transform->scale[1]) * 60.0f;
     bridge_page_view_size((UIM_ComponentManager*)manager, page, &page_w, &page_h);
-    zcsr_camera3d_init(&camera, (int)page_w, (int)page_h,
+    zcsr_camera_3d_persp_init(&camera, (int)page_w, (int)page_h,
                        0.0f, 0.0f, 600.0f, 0.0f, 0.0f, 60.0f);
     if (world_w < 1.0f) world_w = 1.0f;
     if (world_h < 1.0f) world_h = 1.0f;
-    if (!zcsr_camera3d_billboard(&camera, transform->position[0], transform->position[1],
+    if (!zcsr_camera_3d_persp_billboard(&camera, transform->position[0], transform->position[1],
                                  transform->position[2], world_w, world_h,
                                  &bx, &by, &bw, &bh))
         return false;
@@ -390,7 +390,7 @@ uim_Result uim_zcsr_runtime_bridge_sync_node_ex(UIM_ZcsrRuntimeBridge* b, uim_No
         bool visible = info.visible;
         if (info.space == uim_SPACE_3D) {
             /* 3D UI nodes are camera-facing billboards, not document-space
-             * rectangles. camera3d projects them into the same 2D quad batcher
+             * rectangles. The perspective camera projects them into the same 2D quad batcher
              * that 2D nodes use; player and editor therefore share this path. */
             uim_Rect page_rect;
             if (bridge_project_3d_page_rect(b->uim, info.page_id, &info.transform,

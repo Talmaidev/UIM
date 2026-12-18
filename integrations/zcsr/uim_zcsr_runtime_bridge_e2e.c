@@ -249,7 +249,7 @@ int main(void)
         }
 
         /* A 3D node must not become a 2D ZCSR widget. The editor draws it with
-         * camera3d; the bridge deliberately leaves it out of the 2D tree. */
+         * the perspective camera; the bridge deliberately leaves it out of the 2D tree. */
         {
             uim_NodeDesc d3d = d;
             uim_NodeId n3d = uim_NODE_INVALID;

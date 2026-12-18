@@ -1,4 +1,4 @@
-/* ui_editor_component_registry.c — 组件类型注册表
+/* uim_component_registry.c — 组件类型注册表
  *
  * 职责：
  * - 维护「组件类型元数据」表：type_id → schema / flags / properties

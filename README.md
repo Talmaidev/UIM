@@ -2,7 +2,9 @@
 
 Version: 1.0.0. The `main` branch is the canonical history.
 
-UIM is the smallest UI component manager used by ZCSR runtime and editor. It
+UIM is the smallest essential core mainstream component manager used by ZCSR
+runtime and editor: it owns the smallest reusable components and their built-in
+presets, including basic geometry presets. It is not a general UI framework and
 does not own an OS window, renderer, product loop, page document, page tree, or
 page navigation. The runtime host owns the window and loop; the editor project
 owns the UI document; the setting page container owns setting page identity and
@@ -26,7 +28,7 @@ This README uses these words with exactly one meaning:
 | Target | Responsibility | Public headers |
 | --- | --- | --- |
 | `zcsr_uim` | Compatibility **INTERFACE** target linking `zcsr_uim_component` and `zcsr_uim_document`. Existing consumers keep this target name. | Aggregate of the two rows below |
-| `zcsr_uim_component` | Smallest UI component manager: component registry, component instance, lifecycle, properties, plus the pure-value input modules (input scale, editable text, selection). It defines no page/node document API and has no unresolved page/node references. | `uim_component_manager.h`, `uim_component_manager_lifecycle.h`, `uim_component_registry.h`, `uim_input_scale.h`, `uim_text_input.h`, `uim_game_dpi.h`, `uim_selection.h` |
+| `zcsr_uim_component` | Smallest essential core mainstream component manager: component registry, component instance, lifecycle, properties, built-in basic geometry presets, plus the pure-value input modules (input scale, editable text, selection). It defines no page/node document API and has no unresolved page/node references. | `uim_component_manager.h`, `uim_component_manager_lifecycle.h`, `uim_component_registry.h`, `uim_geometry_presets.h`, `uim_input_scale.h`, `uim_text_input.h`, `uim_game_dpi.h`, `uim_selection.h` |
 | `zcsr_uim_document` | UI page/node document, layout, persistence, presets and document-facing runtime queries. It links `zcsr_uim_component`. | `uim_component_manager.h` (page/node section), `uim_component_manager_presets.h`, `uim_component_runtime.h` |
 | `zcsr_uim_project` | `.uireproj`/`.uiproj` UI project and asset registry. It links the `zcsr_uim` facade. | `uim_project.h`, `uim_asset_registry.h`, `uim_file_service.h` |
 | `zcsr_ui_page_manager` | Legacy target name. The canonical concept is **setting page container**: it creates, finds, destroys and shows/hides setting page instances. It is not a route stack and has no open/back/current. It does not own menu or component types. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/page_manager.h`, `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_game_settings.h` |
@@ -42,6 +44,31 @@ page/node symbols, and the target boundary is guarded by
 **Compatibility note.** `uim_component_manager.h` still declares the page/node
 API for source compatibility, but those symbols are compiled only into
 `zcsr_uim_document`. Do not add new page/node APIs to the component target.
+
+## Component and preset boundary
+
+UIM owns the smallest essential core mainstream components: component identity
+and instances, input/text/DPI value primitives, selection, document-facing
+presets, and the basic geometry preset catalog. It is deliberately not a
+general-purpose engine or editor framework: window creation, rendering,
+scene authoring, product loops, and asset-specific data stay with the runtime
+host, engine, editor, or tool layer.
+
+A default preset is part of the component contract, not an optional
+convenience: callers can override parameters on top of the built-in default,
+but they do not have to invent the default from zero and should not need a
+second preset catalog in a consumer. Basic geometry presets
+(`uim_geometry_presets.h`) define stable keys, normalized dimensions,
+tessellation defaults, and validated customization parameters for `quad`,
+`plane`, `cube`, `sphere`, `cylinder`, `capsule`, and `cone`. The catalog is
+renderer-independent value data; the engine, runtime, or `zcsr_tools` maps a
+validated preset to vertices and indices. See `docs/GEOMETRY_PRESETS.md` for
+the dimensions and validation formulas.
+
+The adjacent `zcsr_tools` repository is the game-essential popular toolchain
+(domain-agnostic developer tools and offline asset pipeline), not the component
+manager and not a window/render host. Developer tools consume UIM presets
+instead of duplicating them.
 
 ## Input contracts
 
@@ -181,6 +208,7 @@ Standalone UIM CTest runs the core contract tests:
 
 - `page_manager`
 - `component_registry_contract`
+- `uim_geometry_presets_contract`
 - `uim_component_boundary`
 - `uim_document_boundary`
 - `uim_file_service_abi`

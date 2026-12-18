@@ -27,7 +27,7 @@ scope
 - settings page text_scale default 1.4 -> 1.0: the runtime now passes the
   platform dpi_scale (96 DPI = 1.0) instead of a hard-coded multiplier
 - register uim_input_scale_contract, uim_text_input_contract and
-  uim_selection_contract; standalone CTest 8/8 (Windows Release, VS 18 2026)
+  uim_selection_contract
 - add uim_text_input_set_selection / uim_text_input_move_cursor_extend:
   explicit anchor+cursor selection and Shift+Arrow extension without
   introducing a second text state; UTF-8 offsets remain code-point validated
@@ -45,7 +45,7 @@ scope
 - settings page drops its private strlen*8 text_w and space-only wrap_text;
   both now call uim_text_measure/uim_text_wrap with one 8px advance callback.
   ASCII layout is unchanged; CJK is counted per glyph instead of per byte
-- register uim_atoms_contract; standalone CTest 9/9 (Windows Release, VS 18 2026)
+- register uim_atoms_contract
 - add tests/test_cpp_consumer.cpp and uim_cpp_consumer_contract: a C++20 TU
   includes the public headers, calls manager/text-input/selection/input-scale/
   layout/format/text-layout APIs and links zcsr_uim_component, so a missing
@@ -60,13 +60,11 @@ scope
 - uim_focus_set_items rejects duplicate ids (uim_ERR_EXISTS) and leaves the ring
   unchanged; uim_tween_start resets loop/ping_pong instead of inheriting two
   uninitialized flags from the caller's struct
-- standalone CTest 13/13 (Windows Release, VS 18 2026); ASan build of atoms and
-  atoms_stress passes
+- ASan build of atoms and atoms_stress passes
 
-2026-11-24 (editor-gap audit)
-- audit zcsr_editor and PVZ against UIM; seven generic editor atoms added, all
-  header-only, pure C, additive to the existing atom set (no existing API or
-  semantics changed)
+2026-11-24
+- add seven generic editor atoms, all header-only, pure C, additive to the
+  existing atom set (no existing API or semantics changed)
 - add uim_numeric_field: clamped int/float field with step, drag delta, strict
   full-string parse, commit/revert baseline and read-only rejection
 - add uim_dialog: bounded modal/non-modal dialog stack, accepted/cancelled/

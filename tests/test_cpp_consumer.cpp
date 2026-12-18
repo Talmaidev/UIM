@@ -1,7 +1,7 @@
 // tests/test_cpp_consumer.cpp — C++ consumption contract for UIM.
 //
-// UIM is a C11 library, but its public headers are consumed from C++ (the
-// editor is a C++ TU). This test is the regression guard for that boundary:
+// UIM is a C17 library, but its public headers are consumed from C++ (the
+// editor's C++ translation layer). This test is the regression guard for that boundary:
 // include the headers from C++, call exported functions, and link against the
 // C archive. It catches missing extern "C" declarations (link-time name
 // mangling) and C-only header constructs that a C compile would not see.
@@ -10,6 +10,7 @@
 #include "uim_component_manager.h"
 #include "uim_dialog.h"
 #include "uim_format.h"
+#include "uim_geometry_presets.h"
 #include "uim_input_scale.h"
 #include "uim_layout.h"
 #include "uim_menu.h"
@@ -37,6 +38,13 @@ int main() {
 
     uim_InputScale scale;
     if (uim_input_scale_init_default(&scale) != uim_OK) return 2;
+
+    size_t geometry_count = 0;
+    if (uim_geometry_preset_count(&geometry_count) != uim_OK) return 30;
+    if (geometry_count != (size_t)uim_GEOMETRY_PRESET_COUNT) return 31;
+    uim_GeometryPresetDesc geometry_desc{};
+    if (uim_geometry_preset_get(uim_GEOMETRY_PRESET_CUBE, &geometry_desc) != uim_OK) return 32;
+    if (std::strcmp(geometry_desc.stable_key, "geometry.cube") != 0) return 33;
 
     uim_TextInput input;
     if (uim_text_input_init(&input, 64) != uim_OK) return 3;

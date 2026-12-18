@@ -18,7 +18,7 @@ bool uim_runtime_paused(void);
 /* 单步一帧（1/60s），不受暂停状态影响，执行后恢复原暂停状态。 */
 void uim_runtime_step(UIM_ComponentManager *manager, uim_PageId page);
 
-/* ---------- M3：命中 / 点击 / Rule ---------- */
+/* ---------- 命中 / 点击 / Rule ---------- */
 
 /* 页面坐标命中：返回最上层可见且启用、矩形包含 (x,y) 的节点，未命中返回 INVALID。
  * 2D 节点使用 local_rect；3D 节点没有页面矩形，必须由宿主提供投影回调。 */
