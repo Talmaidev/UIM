@@ -4,7 +4,7 @@ ZCSR UIM change notes
 history
 - keep one author line
 - keep source, components and technical docs
-- version 1.0.0; main is the canonical history
+- version 1.0.0 is internal; main is the canonical history with no release tag currently published
 
 scope
 - components
