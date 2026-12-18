@@ -1,6 +1,6 @@
 # UIM
 
-Version: 1.0.0. The `main` branch is the canonical history.
+Version: 1.0.0 (internal). The `main` branch is the canonical history; no release tag is currently published.
 
 UIM is the smallest essential core mainstream component manager used by ZCSR
 runtime and editor: it owns the smallest reusable components and their built-in
