@@ -107,6 +107,7 @@ set(UIM_COMPONENT_SOURCES
     src/uim_component_manager.c
     src/uim_component_manager_lifecycle.c
     src/uim_component_registry.c
+    src/uim_geometry_presets.c
     src/uim_game_dpi.c
     src/uim_input_scale.c
     src/uim_text_input.c
@@ -285,6 +286,11 @@ target_include_directories(component_registry_test PRIVATE ${CMAKE_CURRENT_SOURC
 target_link_libraries(component_registry_test PRIVATE zcsr_uim)
 add_test(NAME component_registry_contract COMMAND component_registry_test)
 
+add_executable(geometry_presets_test tests/test_geometry_presets.c)
+target_include_directories(geometry_presets_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(geometry_presets_test PRIVATE zcsr_uim_component)
+add_test(NAME uim_geometry_presets_contract COMMAND geometry_presets_test)
+
 # Input contract: window-API pointer -> logical units plus game sensitivity,
 # and the editable text component with strict data handoff.
 add_executable(input_scale_test tests/test_input_scale.c)
@@ -391,7 +397,8 @@ endif()
 
 # Every UIM test can be selected independently by module label.
 set(ZCSR_UIM_TESTS
-    component_registry_contract uim_component_boundary
+    component_registry_contract uim_geometry_presets_contract
+    uim_component_boundary
     uim_document_boundary uim_file_service_abi
     uim_input_scale_contract uim_text_input_contract
     uim_game_dpi_contract
@@ -423,7 +430,7 @@ if(TARGET zcsr_ui)
       $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
       $<BUILD_INTERFACE:${ZCSR_ENGINE_INCLUDE}>
       $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-  target_link_libraries(zcsr_uim_zcsr_bridge PUBLIC zcsr_uim zcsr_ui zcsr_camera3d)
+  target_link_libraries(zcsr_uim_zcsr_bridge PUBLIC zcsr_uim zcsr_ui zcsr_camera_3d_persp)
 
   # Shared UIM document -> ZCSR_UI page renderer. Only built when the consumer
   # supplies zcsr_ui; standalone UIM stays engine-independent.
