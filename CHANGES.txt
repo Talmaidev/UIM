@@ -87,3 +87,12 @@ scope
   extend tests/test_cpp_consumer.cpp to instantiate the new headers from C++
 - consumer-owned: color picker palette, docking workspace, drag-drop payload
   types, status-bar text slots
+
+2026-12-20
+- add a Linux CI workflow (configure + build + CTest, standalone headless build)
+- align the zcsr_ui bridge/page-view with the engine UI v2 honest API: the v2
+  renderer returns a ZCSR_Result and the page view reports a render failure
+  instead of ignoring it; image resource bindings carry the optional source
+  pixel size so contain/cover aspect fit applies (unknown size falls back to
+  stretch, no guessed aspect); fixed event/draw pool overflow stays observable
+  through the engine dropped-event/draw counters rather than being silently lost
