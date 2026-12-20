@@ -15,6 +15,8 @@ typedef struct UIPageResource {
     char path[UIPAGE_ASSET_PATH_CAP];
     uint32_t key;
     zcsr_gl_texture texture;
+    uint32_t source_w;  /* source pixel size, 0 = unknown (stretch fallback) */
+    uint32_t source_h;
 } UIPageResource;
 
 struct UIPageView {
@@ -61,6 +63,8 @@ static uint32_t page_resource_resolve(void* user, const char* asset_path) {
     {
         UIPageResource* res = &view->resources[view->resource_count++];
         zcsr_gl_texture texture = 0;
+        int tex_w = 0;
+        int tex_h = 0;
         char resolved[ZCSR_ASSET_PATH_CAP];
         FILE* file = NULL;
         long file_size = 0;
@@ -85,7 +89,7 @@ static uint32_t page_resource_resolve(void* user, const char* asset_path) {
                     (void)zcsr_assets_texture_with_buffers(view->renderer, asset_path,
                                                            encoded, encoded_cap,
                                                            arena, arena_cap,
-                                                           &texture, NULL, NULL);
+                                                           &texture, &tex_w, &tex_h);
                 }
             }
             fclose(file);
@@ -95,6 +99,8 @@ static uint32_t page_resource_resolve(void* user, const char* asset_path) {
         snprintf(res->path, sizeof(res->path), "%s", asset_path);
         res->key = key;
         res->texture = texture; /* 0 = missing, still a stable key */
+        res->source_w = texture != 0 && tex_w > 0 ? (uint32_t)tex_w : 0u;
+        res->source_h = texture != 0 && tex_h > 0 ? (uint32_t)tex_h : 0u;
     }
     return key;
 }
@@ -247,10 +253,14 @@ bool uipage_view_render(UIPageView* view, zcsr_gl_renderer* renderer,
         zcsr_ui_gl_resource resources[UIPAGE_RESOURCE_CAP];
         size_t i;
         for (i = 0; i < view->resource_count; ++i) {
+            memset(&resources[i], 0, sizeof resources[i]);
             resources[i].resource_key = view->resources[i].key;
             resources[i].texture = view->resources[i].texture;
+            resources[i].source_w = view->resources[i].source_w;
+            resources[i].source_h = view->resources[i].source_h;
         }
-        zcsr_ui_gl_render_v2(renderer, view->ui, resources, view->resource_count);
+        if (zcsr_ui_gl_render_v2(renderer, view->ui, resources, view->resource_count) != ZCSR_OK)
+            return false;
     }
     view->scale = scale;
     return true;
