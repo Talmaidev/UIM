@@ -28,13 +28,13 @@ This README uses these words with exactly one meaning:
 | Target | Responsibility | Public headers |
 | --- | --- | --- |
 | `zcsr_uim` | Compatibility **INTERFACE** target linking `zcsr_uim_component` and `zcsr_uim_document`. Existing consumers keep this target name. | Aggregate of the two rows below |
-| `zcsr_uim_component` | Smallest essential core mainstream component manager: component registry, component instance, lifecycle, properties, built-in basic geometry presets, plus the pure-value input modules (input scale, editable text, selection). It defines no page/node document API and has no unresolved page/node references. | `uim_component_manager.h`, `uim_component_manager_lifecycle.h`, `uim_component_registry.h`, `uim_geometry_presets.h`, `uim_input_scale.h`, `uim_text_input.h`, `uim_game_dpi.h`, `uim_selection.h` |
+| `zcsr_uim_component` | Smallest essential core mainstream component manager: component registry, component instance, lifecycle, properties, built-in basic geometry presets, plus the pure-value input modules (input scale, editable text, GameDPI multiplier, selection). It defines no page/node document API and has no unresolved page/node references. | `uim_component_manager.h`, `uim_component_manager_lifecycle.h`, `uim_component_registry.h`, `uim_geometry_presets.h`, `uim_input_scale.h`, `uim_text_input.h`, `uim_game_dpi.h`, `uim_selection.h` |
 | `zcsr_uim_document` | UI page/node document, layout, persistence, presets and document-facing runtime queries. It links `zcsr_uim_component`. | `uim_component_manager.h` (page/node section), `uim_component_manager_presets.h`, `uim_component_runtime.h` |
 | `zcsr_uim_project` | `.uireproj`/`.uiproj` UI project and asset registry. It links the `zcsr_uim` facade. | `uim_project.h`, `uim_asset_registry.h`, `uim_file_service.h` |
 | `zcsr_ui_page_manager` | Legacy target name. The canonical concept is **setting page container**: it creates, finds, destroys and shows/hides setting page instances. It is not a route stack and has no open/back/current. It does not own menu or component types. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/page_manager.h`, `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_game_settings.h` |
-| `zcsr_ui_menu` | Reusable menu component built only when the consumer provides `zcsr_ui`. Menu is not a setting page and the page manager never calls it. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_menu.h` |
-| `zcsr_uim_zcsr_bridge` | The only tested path that renders a UI document through `zcsr_ui`. Built only when the consumer provides `zcsr_ui`. | `integrations/zcsr/uim_zcsr_runtime_bridge.h` |
-| `zcsr_uim_page_view` | Shared UI document to ZCSR page renderer (`uim_page_view.c` + `uim_page_render.c`). Built only when the consumer provides `zcsr_ui`. | `uim_page_view.h`, `uim_page_render.h` |
+| `zcsr_ui_menu` | Reusable menu component built only when `ZCSR_UIM_WITH_MENU` is on and the consumer provides the `zcsr_ui` target; it links the consumer's `zcsr_ui` and `zcsr_glrender`. Menu is not a setting page and the page manager never calls it. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_menu.h` |
+| `zcsr_uim_zcsr_bridge` | The only tested path that maps a UI document into the engine ZCSR_UI tree. Built only when the consumer provides the `zcsr_ui` target; it links `zcsr_uim`, `zcsr_ui` and the engine `zcsr_camera_3d_persp` target supplied by the consumer's engine build. | `integrations/zcsr/uim_zcsr_runtime_bridge.h` |
+| `zcsr_uim_page_view` | Shared UI document to ZCSR page renderer (`uim_page_view.c` + `uim_page_render.c`). Built only when the consumer provides the `zcsr_ui` target; it links `zcsr_uim`, the bridge, `zcsr_ui` and the consumer's `zcsr_glrender`. | `uim_page_view.h`, `uim_page_render.h` |
 
 `zcsr_uim_component` and `zcsr_uim_document` have explicit source lists. Do not
 replace them with `file(GLOB src/*.c)`: the component archive must stay free of
@@ -44,6 +44,23 @@ page/node symbols, and the target boundary is guarded by
 **Compatibility note.** `uim_component_manager.h` still declares the page/node
 API for source compatibility, but those symbols are compiled only into
 `zcsr_uim_document`. Do not add new page/node APIs to the component target.
+
+## ZCSR bridge behavior
+
+`zcsr_uim_zcsr_bridge` and `zcsr_uim_page_view` are built only inside a consumer
+build that provides the engine `zcsr_ui` target; standalone UIM stays
+engine-independent.
+
+- The bridge maps UIM document instances to engine ZCSR_UI nodes; it owns no
+  window, renderer or GL context.
+- Engine create and render calls return a `ZCSR_Result`; a non-OK result
+  surfaces as a failed bridge sync or as `uipage_view_render` returning false
+  instead of being ignored.
+- Image bindings carry an optional source pixel size; an unknown size (0)
+  falls back to stretch, so aspect fit never guesses a missing aspect ratio.
+- Event and draw pool overflow is not silently discarded: the bridge and page
+  view leave the engine dropped-event and dropped-draw counters readable
+  through `zcsr_ui_get_dropped_events` and `zcsr_ui_get_dropped_draw`.
 
 ## Component and preset boundary
 
@@ -185,6 +202,12 @@ is the top-level project and a C++ compiler exists; adding UIM to a pure-C
 parent does not turn on `CXX` or require a C++ compiler.
 
 ## Build
+
+UIM is portable C17 maintained against the ZCSR maintenance baseline:
+Windows 10+, macOS 15+, Android 13+ (API 33+), Linux 2026. UIM owns no window
+or renderer, so OS-specific support is supplied by the host. A standalone
+configure uses CMake 3.16; the bridge and page-view targets inherit the
+consumer's engine build requirements.
 
 Standalone UIM (no consumer supplying `zcsr_ui`):
 
