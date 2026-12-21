@@ -1,17 +1,28 @@
 ZCSR UIM change notes
-2026-11-21
 
-history
-- keep one author line
-- keep source, components and technical docs
-- version 1.0.0 is internal; main is the canonical history with no release tag currently published
+Scope: components, pages, settings, tests. History stays in Git; source,
+components and technical docs are kept. Version 1.0.0 is internal; main is
+the canonical history with no release tag currently published.
 
-scope
-- components
-- pages
-- settings
-- tests
+2026-12-21
+- align the zcsr_ui bridge/page-view with the engine UI v2 honest API: the v2
+  renderer returns a ZCSR_Result and the page view reports a render failure
+  instead of ignoring it; image resource bindings carry the optional source
+  pixel size so contain/cover aspect fit applies (unknown size falls back to
+  stretch, no guessed aspect); fixed event/draw pool overflow stays observable
+  through the engine dropped-event/draw counters rather than being silently lost
 
+2026-12-18
+- add the basic geometry preset catalog (quad, plane, cube, sphere, cylinder,
+  capsule, cone) with stable keys, normalized dimensions and validated
+  parameters, plus its contract test and docs
+- point the zcsr bridge at zcsr_camera_3d_persp after the engine camera split
+- align README, CHANGES and header comments with the unified component boundary
+
+2026-12-02
+- raise the first-party C standard to C17
+- replace the unbounded strcpy in the component runtime with a bounded copy
+- align the C17 consumption notes with the ImGui C bridge
 
 2026-11-24
 - add uim_input_scale: window-API pointer -> UI logical units with game-input
@@ -61,8 +72,6 @@ scope
   unchanged; uim_tween_start resets loop/ping_pong instead of inheriting two
   uninitialized flags from the caller's struct
 - ASan build of atoms and atoms_stress passes
-
-2026-11-24
 - add seven generic editor atoms, all header-only, pure C, additive to the
   existing atom set (no existing API or semantics changed)
 - add uim_numeric_field: clamped int/float field with step, drag delta, strict
@@ -87,12 +96,3 @@ scope
   extend tests/test_cpp_consumer.cpp to instantiate the new headers from C++
 - consumer-owned: color picker palette, docking workspace, drag-drop payload
   types, status-bar text slots
-
-2026-12-20
-- add a Linux CI workflow (configure + build + CTest, standalone headless build)
-- align the zcsr_ui bridge/page-view with the engine UI v2 honest API: the v2
-  renderer returns a ZCSR_Result and the page view reports a render failure
-  instead of ignoring it; image resource bindings carry the optional source
-  pixel size so contain/cover aspect fit applies (unknown size falls back to
-  stretch, no guessed aspect); fixed event/draw pool overflow stays observable
-  through the engine dropped-event/draw counters rather than being silently lost
