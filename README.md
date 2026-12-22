@@ -33,7 +33,7 @@ This README uses these words with exactly one meaning:
 | `zcsr_uim_project` | `.uireproj`/`.uiproj` UI project and asset registry. It links the `zcsr_uim` facade. | `uim_project.h`, `uim_asset_registry.h`, `uim_file_service.h` |
 | `zcsr_ui_page_manager` | Legacy target name. The canonical concept is **setting page container**: it creates, finds, destroys and shows/hides setting page instances. It is not a route stack and has no open/back/current. It does not own menu or component types. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/page_manager.h`, `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_game_settings.h` |
 | `zcsr_ui_menu` | Reusable menu component built only when `ZCSR_UIM_WITH_MENU` is on and the consumer provides the `zcsr_ui` target; it links the consumer's `zcsr_ui` and `zcsr_glrender`. Menu is not a setting page and the page manager never calls it. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_menu.h` |
-| `zcsr_uim_zcsr_bridge` | The only tested path that maps a UI document into the engine ZCSR_UI tree. Built only when the consumer provides the `zcsr_ui` target; it links `zcsr_uim`, `zcsr_ui` and the engine `zcsr_camera_3d_persp` target supplied by the consumer's engine build. | `integrations/zcsr/uim_zcsr_runtime_bridge.h` |
+| `zcsr_uim_zcsr_bridge` | The only tested bridge that maps a UI document into the engine ZCSR_UI tree. Built only when the consumer provides the `zcsr_ui` target; it links `zcsr_uim`, `zcsr_ui` and the engine `zcsr_camera_3d_persp` target supplied by the consumer's engine build. | `integrations/zcsr/uim_zcsr_runtime_bridge.h` |
 | `zcsr_uim_page_view` | Shared UI document to ZCSR page renderer (`uim_page_view.c` + `uim_page_render.c`). Built only when the consumer provides the `zcsr_ui` target; it links `zcsr_uim`, the bridge, `zcsr_ui` and the consumer's `zcsr_glrender`. | `uim_page_view.h`, `uim_page_render.h` |
 
 `zcsr_uim_component` and `zcsr_uim_document` have explicit source lists. Do not
@@ -282,7 +282,7 @@ registered separately in `zcsr_runtime` and requires
 
 - Page textures in `uim_page_view.c` load through the committed
   `zcsr_assets_texture()` API. The experimental zero-heap
-  `zcsr_assets_texture_with_buffers()` path and its 40 MB private
+  `zcsr_assets_texture_with_buffers()` alternative and its 40 MB private
   `image_encoded`/`image_arena` buffers are not part of 1.0.
 - `zcsr_uim_project` owns persisted UI document content; the editor owns the
   live editing document; the setting page container owns setting page identity

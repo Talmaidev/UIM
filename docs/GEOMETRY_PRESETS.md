@@ -50,6 +50,6 @@ solid shapes: w > 0, h > 0, d > 0
 
 ## 4. Boundary with the Tools Layer
 
-- UIM：拥有预设定目录、默认值和参数合法性规则。
+- UIM：拥有 `preset catalog`、默认值和参数合法性规则。
 - `zcsr_tools` / runtime / engine：按预设参数生成自己的网格格式，或把外部建模资产转换成同一网格格式。
 - 渲染器：只消费生成后的顶点/索引/材质数据，不反向拥有预设目录。
