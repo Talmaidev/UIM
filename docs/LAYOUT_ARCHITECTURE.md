@@ -2,14 +2,14 @@
 
 ## 1. Architecture Diagram
 
-UIM 的布局是纯矩形数学，所有原子只依赖 `uim_types.h`（`uim_Rect`、`uim_Insets`、`uim_Result`），不分配内存、不持有全局状态、不调用渲染器。
+UIM 的布局是纯矩形数学，所有 atom 只依赖 `uim_types.h`（`uim_Rect`、`uim_Insets`、`uim_Result`），不分配内存、不持有全局状态、不调用渲染器。
 
 ```text
 uim_types
 └─ uim_layout
    ├─ uim_layout_inset     容器内缩
    ├─ uim_layout_align     单盒对齐 / 拉伸
-   ├─ uim_layout_split     两栏比例分割
+   ├─ uim_layout_split     proportional two-column split
    └─ uim_layout_solve     row / column 主求解器
       ├─ uim_property_row  label / editor 单行
       ├─ uim_splitter      可拖拽比例 + 双栏最小尺寸
@@ -174,6 +174,6 @@ ratio = clamp(raw, lo, hi)
 
 - 所有输入必须是有限值；容器宽高、padding、gap、最小尺寸不得为负。
 - 溢出显式上报 `uim_ERR_RANGE`，不静默压缩。
-- 输出矩形由调用方提供，原子不分配、不缓存、不持有全局状态。
-- `uim_layout_split` 与 `uim_splitter` 的分割几何只有一个实现，后者只维护比例和最小尺寸约束。
-- 布局原子与渲染、字体、DPI、平台窗口无关；这些由宿主和上层主题处理。
+- 输出矩形由调用方提供，atom 不分配、不缓存、不持有全局状态。
+- `uim_layout_split` 与 `uim_splitter` 的 split geometry 只有一个实现，后者只维护比例和最小尺寸约束。
+- layout atom 与渲染、字体、DPI、平台窗口无关；这些由宿主和上层主题处理。
