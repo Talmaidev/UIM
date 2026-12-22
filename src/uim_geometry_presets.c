@@ -1,7 +1,10 @@
 /* uim_geometry_presets.c - built-in basic geometry presets.
  *
  * Pure value catalog: no allocation, no globals, no renderer. Consumers map
- * validated parameters to their own mesh format. */
+ * validated parameters to their own mesh format.
+ *
+ * 内置基础几何 preset。纯值目录：不分配内存、无全局状态、不依赖 renderer；消费方
+ * 将已校验参数映射到自己的 mesh 格式。 */
 #include "uim_geometry_presets.h"
 
 #include <stddef.h>

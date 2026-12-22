@@ -1,5 +1,7 @@
 /* UIM-ZCSR Runtime Bridge: translates UIM instance data to ZCSR Runtime nodes.
- * No rendering, no GL. Pure mapping and event-flow verification. */
+ * No rendering, no GL. Pure mapping and event-flow verification.
+ * UIM-ZCSR Runtime Bridge：把 UIM 实例数据映射为 ZCSR Runtime 节点；不渲染、不使用
+ * GL，只做映射和事件流校验。 */
 #ifndef UIM_ZCSR_RUNTIME_BRIDGE_H
 #define UIM_ZCSR_RUNTIME_BRIDGE_H
 #include "zcsr/ui.h"
@@ -8,7 +10,9 @@
 
 /* ZCSR node ids are small integers, so the reverse side can stay indexed.
  * UIM node ids are 64-bit and monotonic across pages; they are stored in a
- * chained hash map instead of a fixed 2048-entry array. */
+ * chained hash map instead of a fixed 2048-entry array.
+ * ZCSR node id 是小整数，反向侧可保持索引；UIM node id 为 64 位且跨页面单调递增，
+ * 因此使用链式哈希表，而不是固定 2048 项数组。 */
 #define UIM_BRIDGE_MAX_NODES 2048
 #define UIM_BRIDGE_HASH_BUCKETS 4096
 

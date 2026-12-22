@@ -5,6 +5,7 @@ components and technical docs are kept. Version 1.0.0 is internal; main is
 the canonical history with no release tag currently published.
 
 2026-12-22
+- comments: pair bridge, document and geometry-preset comments; comments only, with no token, identifier, string or API change
 - docs: clarify `native window surface` wording in the runtime host description; prose only, with no token or API change
 - build: migrate workspace build entry references from `tools/zcsr_build.py` to the POSIX sh `tools/zcsr_build.sh`; drop temporary Python checker-script references
 - comments: pair remaining component runtime, registry, preset, persist, project and page-manager comments; comments only, with no logic, string, identifier or API change
