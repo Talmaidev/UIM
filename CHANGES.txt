@@ -5,6 +5,7 @@ components and technical docs are kept. Version 1.0.0 is internal; main is
 the canonical history with no release tag currently published.
 
 2026-12-22
+- docs: unify `atom` and split-geometry wording with the project English canonical terms under the three-class terminology rules
 - docs: normalize doc headings to English canonical wording and keep original English/ID symbols; no Chinese coined terminology
 - README: point platform verification at the engine
   `docs/PLATFORM_VERIFICATION.md` single matrix, link the optional
