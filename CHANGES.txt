@@ -4,6 +4,12 @@ Scope: components, pages, settings, tests. History stays in Git; source,
 components and technical docs are kept. Version 1.0.0 is internal; main is
 the canonical history with no release tag currently published.
 
+2026-12-22
+- README: point platform verification at the engine
+  `docs/PLATFORM_VERIFICATION.md` single matrix, link the optional
+  `tools/zcsr_build.sh` POSIX frontend, and drop the duplicated standalone
+  command sequence
+
 2026-12-21
 - align the zcsr_ui bridge/page-view with the engine UI v2 honest API: the v2
   renderer returns a ZCSR_Result and the page view reports a render failure
