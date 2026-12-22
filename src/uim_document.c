@@ -4,6 +4,10 @@
  * uim_component_manager.h for source compatibility, but these symbols are now
  * compiled only into zcsr_uim_document.  Both translation units include the
  * same private layout header so the manager remains one runtime object.
+ *
+ * UIM 文档层：页面和节点。它在物理上与 zcsr_uim_component 分离；为保持源码兼容，
+ * 公共 API 仍位于 uim_component_manager.h，但这些符号只编译进 zcsr_uim_document。
+ * 两个翻译单元包含同一私有布局头，使 manager 仍是一个运行时对象。
  */
 #include "uim_component_manager.h"
 #include "uim_document_internal.h"
