@@ -1,7 +1,10 @@
 #ifndef UIM_ASSET_REGISTRY_H
 #define UIM_ASSET_REGISTRY_H
 
-/* 资产登记 + .uirassets 持久化 —— P2 最小闭环。
+/* Asset registry and `.uirassets` persistence: the smallest closed loop.
+ * Fixed capacity, caller-supplied records, stable increasing IDs, relative
+ * filesystem-path validation; no malloc.
+ * 资产登记 + .uirassets 持久化 —— P2 最小闭环。
  * 固定容量、调用方提供 records、稳定递增 ID、相对路径校验；不 malloc。 */
 
 #include "uim_file_service.h"
@@ -49,7 +52,10 @@ uim_Result uir_asset_registry_init(uir_AssetRegistry *registry,
                                    uir_AssetRecord *records,
                                    size_t capacity);
 
-/* 注册项目相对路径。路径已存在返回 uim_ERR_EXISTS；容量满返回 uim_ERR_BUFFER；
+/* Register a project-relative filesystem path. An existing path returns
+ * uim_ERR_EXISTS; full capacity returns uim_ERR_BUFFER; an invalid path
+ * returns uim_ERR_ARGUMENT. out_id may be NULL.
+ * 注册项目相对路径。路径已存在返回 uim_ERR_EXISTS；容量满返回 uim_ERR_BUFFER；
  * 非法路径返回 uim_ERR_ARGUMENT。out_id 可为 NULL。 */
 uim_Result uir_asset_registry_register(uir_AssetRegistry *registry,
                                        const char *relative_path,
@@ -62,7 +68,9 @@ uim_Result uir_asset_registry_find_path(const uir_AssetRegistry *registry,
 
 uim_Result uir_asset_registry_remove(uir_AssetRegistry *registry, uint64_t id);
 
-/* 保存/载入 .uirassets。文件格式版本化，坏 magic/越界长度返回 uim_ERR_RANGE。 */
+/* Save or load `.uirassets`. The file format is versioned; a bad magic or
+ * out-of-range length returns uim_ERR_RANGE.
+ * 保存/载入 .uirassets。文件格式版本化，坏 magic/越界长度返回 uim_ERR_RANGE。 */
 uim_Result uir_asset_registry_save(const uir_AssetRegistry *registry,
                                    const uim_FileService *fs,
                                    const char *file_path);

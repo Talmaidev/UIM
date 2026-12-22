@@ -419,7 +419,7 @@ set_tests_properties(${ZCSR_UIM_TESTS} PROPERTIES
     LABELS "module;uim;fast")
 
 # UIM <-> ZCSR runtime bridge is already implemented under integrations/zcsr.
-# It is NOT a new UI feature: it is the only tested path that turns the UIM
+# It is NOT a new UI feature: it is the only tested bridge that turns the UIM
 # document into real ZCSR_UI runtime nodes. Build it only when the consumer
 # provides zcsr_ui; standalone UIM builds stay engine-independent.
 if(TARGET zcsr_ui)
