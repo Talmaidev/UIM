@@ -1,4 +1,12 @@
-/* integration/modern_settings_ui.h — 现代游戏设置面板 (标签页 + 鼠标 + 真正下拉框).
+/* integration/modern_settings_ui.h — modern game settings panel (tabs + mouse + real dropdown).
+ *
+ * A mainstream-settings-style panel: a top tab bar, a left control list, a
+ * right information panel, and bottom Apply / Cancel / Reset buttons; edits
+ * are staged until Apply. Mouse state arrives through zcsr_input_ext, and key
+ * events through zcsr_input; keyboard navigation follows Up/Down, Left/Right,
+ * Enter/Space, ESC, and Tab as documented below.
+ *
+ * 现代游戏设置面板 (标签页 + 鼠标 + 真正下拉框).
  *
  * 参考三角洲行动 / 英雄联盟等主流游戏设置界面:
  *   - 顶部标签页 (Tab Bar), 鼠标点击或键盘切换

@@ -1,5 +1,11 @@
-/* modules/ui/ui_game_settings.c — 现代游戏设置面板实现.
+/* modules/ui/ui_game_settings.c — modern game settings panel implementation.
  *
+ * Features: top tabs switched by mouse or keyboard; a real expandable dropdown;
+ * a draggable slider; an On/Off toggle; group separators; a right information
+ * panel; Apply / Cancel / Reset buttons; hover highlight plus keyboard
+ * navigation; staged edits with Apply/Cancel/Reset semantics.
+ *
+ * 现代游戏设置面板实现。
  * 特性:
  *   - 顶部标签页 (鼠标点击 / 键盘切换)
  *   - 真正可展开下拉框 (点击展开选项列表, 点击选项选中, 点击外部关闭)

@@ -1,5 +1,8 @@
-/* uim_component_manager_presets.c — Component Manager 内置预设数据模型
+/* uim_component_manager_presets.c — Component Manager built-in preset data model
  *
+ * This file defines common page and node presets for games. game_test and the
+ * editor can call these APIs directly to create a Component Manager instance
+ * without writing Page/Node initialization code by hand.
  * 这里定义游戏常用的页面和节点预设。
  * game_test / editor 都可以直接调用这些 API 创建 Component Manager 实例，
  * 不需要自己手动写 Page/Node 初始化代码。
@@ -9,7 +12,8 @@
 #include <string.h>
 #include <stdio.h>
 
-/* Component IDs — 对应 ZCSR UI Primitive */
+/* Component IDs — correspond to the ZCSR UI Primitive.
+ * Component IDs — 对应 ZCSR UI Primitive。 */
 #define CID_PANEL     1
 #define CID_LABEL     2
 #define CID_BUTTON    3
@@ -23,7 +27,8 @@
 #define ACTION_EXIT           2
 #define ACTION_BACK           3
 
-/* 组件配置结构 — 对应 ZCSR 的组件数据 */
+/* Component configuration structures — correspond to ZCSR component data.
+ * 组件配置结构 — 对应 ZCSR 的组件数据。 */
 typedef struct {
     char text[64];
 } HostLabelConfig;
@@ -46,7 +51,8 @@ typedef struct {
     bool value;
 } HostToggleConfig;
 
-/* 创建完整的游戏 Component Manager 数据模型 */
+/* Create the complete game Component Manager data model.
+ * 创建完整的游戏 Component Manager 数据模型。 */
 uim_Result uim_component_manager_create_game_preset(UIM_ComponentManager** out_rec) {
     uim_Result rc;
     UIM_ComponentManagerConfig cfg = { 256, 8 };

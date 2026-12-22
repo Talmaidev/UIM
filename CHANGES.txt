@@ -5,6 +5,7 @@ components and technical docs are kept. Version 1.0.0 is internal; main is
 the canonical history with no release tag currently published.
 
 2026-12-22
+- comments: pair remaining component runtime, registry, preset, persist, project and page-manager comments; comments only, with no logic, string, identifier or API change
 - comments: add English counterparts to Chinese-only public header comments; comments only, with no logic, string, identifier or API change
 - docs: normalize selected bridge and preset-catalog wording without changing technical facts
 - docs: unify `atom` and split-geometry wording with the project English canonical terms under the three-class terminology rules

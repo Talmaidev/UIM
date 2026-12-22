@@ -1013,10 +1013,15 @@ static uim_Result apply_page(UIM_ComponentManager *manager, LoadPage *page, bool
     return uim_OK;
 }
 
-/* ---- 纯文本工程格式 ----
+/* ---- Plain-text project format ----
+ * One semantic unit per line: page / node / comp / prop / bind / global. A
+ * node line contains all node fields; changing one property touches only its
+ * line and keeps git diff readable. The legacy binary format remains readable;
+ * uir_project_deserialize detects it from the fifth byte after UIRJ.
+ * ---- 纯文本工程格式 ----
  * 一行一个语义单元：page / node / comp / prop / bind / global。
  * node 行包含全部节点字段，改一个属性只会改对应行，git diff 可读。
- * 二进制旧格式仍然保留读取路径，由 uir_project_deserialize 判断 UIRJ 后第 5 字节。*/
+ * 二进制旧格式仍然保留读取路径，由 uir_project_deserialize 判断 UIRJ 后第 5 字节。 */
 
 #define UIR_TEXT_TOKEN_LIMIT 64
 
