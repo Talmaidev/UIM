@@ -1,4 +1,12 @@
-/* integration/menu_ui.h — 通用菜单 UI 组件 (基于 glrender + input).
+/* integration/menu_ui.h — reusable menu UI component (based on zcsr_glrender + input).
+ *
+ * Reusable vertical menu: a title plus multiple items, with keyboard navigation
+ * and highlight. Features: Up/Down or W/S navigation; Enter/Space confirm;
+ * ESC cancel; selected-item highlight; disabled items skipped and grayed;
+ * configurable position, size, and colors; zero heap allocation with caller
+ * memory.
+ *
+ * 通用菜单 UI 组件 (基于 zcsr_glrender + input).
  *
  * 可复用的垂直菜单: 标题 + 多个菜单项, 支持键盘导航和高亮.
  *

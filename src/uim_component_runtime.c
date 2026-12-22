@@ -48,7 +48,9 @@ typedef struct {
     int64_t target_page;
 } PageRule;
 
-/* 默认 tag 字面量连同终止符必须完整装进 tag[64]；容量不足时在编译期失败。 */
+/* The default tag literal plus its terminator must fit in tag[64]; a capacity
+ * failure fails at compile time.
+ * 默认 tag 字面量连同终止符必须完整装进 tag[64]；容量不足时在编译期失败。 */
 _Static_assert(sizeof("enemy") <= sizeof(((const PageRule *)0)->tag),
                "PageRule.tag too small for the default \"enemy\" tag");
 
@@ -56,12 +58,18 @@ static PageNodeSnapshot *g_snapshots = NULL;
 static size_t g_snapshot_count = 0u;
 static UIM_ComponentManager *g_snapshot_manager = NULL;
 static bool g_paused = false;
-/* 只有 begin() 建立、且 manager/page 匹配的会话才会被 tick 推进。
+/* Only a session established by begin() and matching manager/page is advanced
+ * by tick. This prevents leftover tick calls after leaving playback or an old
+ * tick after a page switch from silently modifying the document.
+ * 只有 begin() 建立、且 manager/page 匹配的会话才会被 tick 推进。
  * 这样“退出播放后残留的 tick 调用”或“切页后的旧 tick”不会偷偷改文档。 */
 static bool g_active = false;
 static UIM_ComponentManager *g_active_manager = NULL;
 static uim_PageId g_active_page = uim_PAGE_INVALID;
-/* goto 效果不能由 runtime 直接切页（切页是宿主的事），
+/* A goto effect cannot switch pages directly in the runtime; page switching
+ * belongs to the host. This registers one request that the host takes each
+ * frame. It is 1-based; 0 means no request.
+ * goto 效果不能由 runtime 直接切页（切页是宿主的事），
  * 这里只登记一次请求，宿主每帧取走。1-based，0 表示没有请求。 */
 static int g_goto_request = 0;
 
@@ -74,7 +82,7 @@ static double page_clamp_dt(double dt) {
     return dt;
 }
 
-/* ---------- 属性读取 ---------- */
+/* ---------- Property reading / 属性读取 ---------- */
 
 static bool page_prop_int(UIM_ComponentManager *manager, uim_ComponentInstanceId instance,
                           uim_PropertyId property, int64_t *out) {
@@ -149,14 +157,14 @@ static bool page_node_rule(UIM_ComponentManager *manager, uim_NodeId node_id, Pa
     return true;
 }
 
-/* ---------- 几何 ---------- */
+/* ---------- Geometry / 几何 ---------- */
 
 static void page_center(const uim_Rect *r, double *cx, double *cy) {
     *cx = (double)r->x + (double)r->width * 0.5;
     *cy = (double)r->y + (double)r->height * 0.5;
 }
 
-/* ---------- 快照 ---------- */
+/* ---------- Snapshot / 快照 ---------- */
 
 static void runtime_value_free(uim_Value *value) {
     if (value == NULL) return;
@@ -345,7 +353,7 @@ void uim_runtime_end(void) {
     g_goto_request = 0;
 }
 
-/* ---------- 选择器 ---------- */
+/* ---------- Selector / 选择器 ---------- */
 
 static bool page_starts_with(const char *text, const char *prefix) {
     if (!text || !prefix) return false;
@@ -357,7 +365,8 @@ static bool page_starts_with(const char *text, const char *prefix) {
     return true;
 }
 
-/* 收集 rule 的选择器命中的目标（不含自己）。返回数量。 */
+/* Collect targets matched by the rule selector, excluding self. Returns the
+ * count. 收集 rule 的选择器命中的目标（不含自己）。返回数量。 */
 static size_t page_select_targets(UIM_ComponentManager *manager, uim_PageId page,
                                   uim_NodeId self, const PageRule *rule,
                                   uim_NodeId *out, size_t cap) {
@@ -417,7 +426,7 @@ static size_t page_select_targets(UIM_ComponentManager *manager, uim_PageId page
     return hits;
 }
 
-/* ---------- 效果 ---------- */
+/* ---------- Effect / 效果 ---------- */
 
 static void page_apply_damage(UIM_ComponentManager *manager, uim_NodeId target,
                               const PageRule *rule) {
@@ -485,7 +494,8 @@ static void page_apply_effect(UIM_ComponentManager *manager, uim_PageId page,
 
 /* ---------- tick ---------- */
 
-/* 对一个节点累加一次 Motion 的位移；没有 Motion 组件则什么都不做。 */
+/* Apply one Motion displacement to a node; do nothing without a Motion
+ * component. 对一个节点累加一次 Motion 的位移；没有 Motion 组件则什么都不做。 */
 static void page_tick_motion(UIM_ComponentManager *manager, uim_NodeId node_id, double dt,
                              const uim_NodeInfo *info) {
     size_t component_count = 0u;
@@ -545,7 +555,7 @@ void uim_runtime_tick(UIM_ComponentManager *manager, uim_PageId page, double dt)
     }
 }
 
-/* ---------- 命中与点击 ---------- */
+/* ---------- Hit test and click / 命中与点击 ---------- */
 
 uim_NodeId uim_runtime_pick_ex(UIM_ComponentManager *manager, uim_PageId page,
                                 float x, float y,
@@ -573,7 +583,8 @@ uim_NodeId uim_runtime_pick_ex(UIM_ComponentManager *manager, uim_PageId page,
         if (x < hit_rect.x || y < hit_rect.y ||
             x > hit_rect.x + hit_rect.width ||
             y > hit_rect.y + hit_rect.height) continue;
-        /* 后绘制（z 更大 / id 更大）的在上层，优先命中 */
+        /* Later-drawn nodes (higher z, then higher id) are on top and win the
+         * hit test. 后绘制（z 更大 / id 更大）的在上层，优先命中。 */
         if (best == uim_NODE_INVALID || info.z_order > best_z ||
             (info.z_order == best_z && info.id > best)) {
             best = info.id;

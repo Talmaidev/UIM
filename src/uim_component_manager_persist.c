@@ -9,7 +9,13 @@
 #include <windows.h>
 #endif
 
-/* ---- UTF-8 路径文件桥 ----
+/* ---- UTF-8 filesystem-path file bridge ----
+ * Windows fopen / MoveFileExA / remove interpret paths through the ANSI code
+ * page, so UTF-8 paths (Chinese, Japanese, or emoji directories) may fail to
+ * open or write to the wrong location. This layer converts to wide strings
+ * before calling the W APIs; POSIX consumes UTF-8 bytes directly without
+ * conversion.
+ * ---- UTF-8 路径文件桥 ----
  * Windows 的 fopen / MoveFileExA / remove 都按 ANSI 代码页解释路径，
  * UTF-8 路径（中文、日文、emoji 目录）会打不开或写错位置。
  * 这里统一转宽字符后调 W 版 API；POSIX 直接吃 UTF-8 字节，无转换。 */

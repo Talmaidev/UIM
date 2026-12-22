@@ -1,16 +1,24 @@
-/* uim_component_registry.c — 组件类型注册表
+/* uim_component_registry.c — component type registry
  *
- * 职责：
- * - 维护「组件类型元数据」表：type_id → schema / flags / properties
- * - 把「按类型挂载实例」转发到 UIM 的 instance 层（uim_component_instance_attach）
+ * Responsibilities:
+ * - Maintain the component-type metadata table: type_id → schema / flags /
+ *   properties.
+ * - Forward attach-by-type to the UIM instance layer
+ *   (uim_component_instance_attach).
  *
- * 不负责：
- * - 实例存储、节点归属、属性值存储 —— 全在 UIM/uim_component_manager.c
- * - 渲染、布局
+ * Non-responsibilities:
+ * - Instance storage, node ownership, and property-value storage live in
+ *   UIM/uim_component_manager.c.
+ * - Rendering and layout.
  *
- * 生命周期：register 时深拷贝 properties 数组，registry 自持；destroy 全部释放。
- * 类型 desc 里的 stable_key / display_name_key / category_key 仍由调用方持有
- * （它们是字面量或长生命周期字符串）。
+ * Lifecycle: register deep-copies the properties array; the registry owns it,
+ * and destroy releases everything. stable_key / display_name_key /
+ * category_key in the type desc remain caller-owned literals or long-lived
+ * strings.
+ * 组件类型注册表：维护组件类型元数据表，把按类型挂载实例转发到 UIM
+ * instance 层；不负责实例存储、节点归属、属性值存储、渲染或 layout。
+ * register 时深拷贝 properties 数组，registry 自持；destroy 全部释放。
+ * stable_key / display_name_key / category_key 仍由调用方持有。
  */
 #include "uim_component_registry.h"
 #include "uim_input_scale.h"
@@ -42,7 +50,7 @@ static int find_index(const uim_ComponentRegistry *registry, uim_ComponentTypeId
     return -1;
 }
 
-/* ---- 类型表生命周期 ---- */
+/* ---- Type table lifecycle / 类型表生命周期 ---- */
 
 uim_Result uim_component_registry_create(const uim_ComponentRegistryConfig *config,
                                          uim_ComponentRegistry **out_registry)
@@ -215,7 +223,7 @@ uim_Result uim_component_registry_get_property(const uim_ComponentRegistry *regi
     return uim_ERR_NOT_FOUND;
 }
 
-/* ---- 转发到 UIM 实例层 ---- */
+/* ---- Forward to the UIM instance layer / 转发到 UIM 实例层 ---- */
 
 uim_Result uim_component_instance_attach_registered(
     UIM_ComponentManager *manager, const uim_ComponentRegistry *registry, uim_NodeId node_id,
@@ -230,7 +238,8 @@ uim_Result uim_component_instance_attach_registered(
     rc = uim_component_registry_get(registry, type_id, &desc);
     if (rc != uim_OK) return rc;
 
-    /* SINGLETON_PER_NODE：同节点同类型只允许一个实例，先查再挂 */
+    /* SINGLETON_PER_NODE: one instance per node and type; look up first, then
+     * attach. SINGLETON_PER_NODE：同节点同类型只允许一个实例，先查再挂。 */
     if ((desc.flags & uim_COMPONENT_FLAG_SINGLETON_PER_NODE) != 0u) {
         size_t count = 0u;
         size_t i;
@@ -343,21 +352,28 @@ static const uim_ComponentPropertyDesc k_scroll_props[] = {
     PROP_INT(uim_PROPERTY_BACKGROUND, "background", "Background", 0x1e242cff, 0u,
              uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0)
 };
-/* 行为组件：运行时每帧把 vx/vy 积分到节点矩形上（不写盘，退出恢复）。 */
+/* Behavior component: the runtime integrates vx/vy into the node rectangle
+ * each frame; it does not write to disk and restores on exit.
+ * 行为组件：运行时每帧把 vx/vy 积分到节点矩形上（不写盘，退出恢复）。 */
 static const uim_ComponentPropertyDesc k_motion_props[] = {
     PROP_FLOAT(uim_PROPERTY_VX, "vx", "VX", 0.0, 0u, uim_INSPECTOR_NUMBER,
                -4000.0, 4000.0, 1.0),
     PROP_FLOAT(uim_PROPERTY_VY, "vy", "VY", 0.0, 0u, uim_INSPECTOR_NUMBER,
                -4000.0, 4000.0, 1.0)
 };
-/* Health：回合制/动作游戏最小生命值。hp<=0 时运行时把节点隐藏。 */
+/* Health: minimal hit-point value for turn-based or action games. The runtime
+ * hides the node when hp <= 0.
+ * Health：回合制/动作游戏最小生命值。hp<=0 时运行时把节点隐藏。 */
 static const uim_ComponentPropertyDesc k_health_props[] = {
     PROP_INT(uim_PROPERTY_HP, "hp", "HP", 10, 0u, uim_INSPECTOR_NUMBER,
              0.0, 100000.0, 1.0)
 };
-/* Rule：when / where / do 三段纯数据。
- * trigger 0=click 1=tick；selector 0=same_row 1=same_col 2=radius 3=nearest 4=tag；
- * effect 0=damage 1=move 2=destroy 3=goto。
+/* Rule: pure data in when / where / do sections.
+ * trigger 0=click 1=tick; selector 0=same_row 1=same_col 2=radius 3=nearest
+ * 4=tag; effect 0=damage 1=move 2=destroy 3=goto.
+ * move is an instantaneous displacement (px) on click, and a velocity (px/s)
+ * on tick.
+ * Rule：when / where / do 三段纯数据。trigger/selector/effect 编码同上；
  * move 在 click 触发时是瞬间位移(px)，tick 触发时是速度(px/s)。 */
 static const uim_ComponentPropertyDesc k_rule_props[] = {
     PROP_INT(uim_PROPERTY_TRIGGER, "trigger", "Trigger", 0, 0u, uim_INSPECTOR_NUMBER,
@@ -375,7 +391,10 @@ static const uim_ComponentPropertyDesc k_rule_props[] = {
              uim_INSPECTOR_NUMBER, 0.0, 1000.0, 1.0)
 };
 
-/* Game DPI：唯一的可编辑值是倍率；驱动 DPI 由宿主在初始化时提供。
+/* Game DPI: the only editable value is the multiplier; the host supplies
+ * driver DPI at initialization. game_dpi = driver_dpi * multiplier scales
+ * relative movement only and does not change system pointer speed.
+ * Game DPI：唯一的可编辑值是倍率；驱动 DPI 由宿主在初始化时提供。
  * game_dpi = driver_dpi * multiplier，只缩放相对位移，不改系统指针速度。 */
 static const uim_ComponentPropertyDesc k_gamedpi_props[] = {
     PROP_FLOAT(uim_PROPERTY_MULTIPLIER, "multiplier", "Multiplier", 1.0, 0u,

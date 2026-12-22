@@ -1,4 +1,5 @@
-/* modules/ui/ui_menu.c — 通用菜单 UI 组件实现. */
+/* modules/ui/ui_menu.c — reusable menu UI component implementation.
+ * modules/ui/ui_menu.c — 通用菜单 UI 组件实现。 */
 #include "zcsr_ui_page_manager/ui_menu.h"
 #include <string.h>
 #include <stdlib.h>
