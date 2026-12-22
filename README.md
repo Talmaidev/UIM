@@ -21,7 +21,7 @@ This README uses these words with exactly one meaning:
 - **setting page container**: the independent owner of setting page instances.
   It stores page identity and visibility. It does not own component types, a
   route stack, the menu or a UI document.
-- **runtime host**: the owner of the single OS window, surface and main loop.
+- **runtime host**: the owner of the single OS window, native window surface and main loop.
 
 ## Targets
 
