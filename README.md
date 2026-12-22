@@ -207,14 +207,31 @@ UIM is portable C17 maintained against the ZCSR maintenance baseline:
 Windows 10+, macOS 15+, Android 13+ (API 33+), Linux 2026. UIM owns no window
 or renderer, so OS-specific support is supplied by the host. A standalone
 configure uses CMake 3.16; the bridge and page-view targets inherit the
-consumer's engine build requirements.
+consumer's engine build requirements. macOS source paths and the macOS CI job
+are present; this change has not built or run on a real Mac from the Windows
+side, and the first real macOS build verification runs in the macOS CI job and
+on-device script after the next push.
 
-Standalone UIM (no consumer supplying `zcsr_ui`):
+### Workspace build entry
 
-```bat
-cmake -S . -B ..\..\build\zcsr\UIM\main -G "Visual Studio 18 2026" -A x64
-cmake --build ..\..\build\zcsr\UIM\main --config Release
-ctest --test-dir ..\..\build\zcsr\UIM\main -C Release --output-on-failure
+The canonical way to build a multi-repo checkout is the meta-repo entry script,
+run from the workspace root:
+
+```sh
+python tools/zcsr_build.py --only UIM --build-root <build-root> --config Release
+```
+
+`--only` accepts `engine`, `UIM`, `runtime`, `editor`, `tools`, or `all`;
+`--build-root` and `--config` are optional. The script reads `components.json`
+for the fixed dependency order and defaults to an out-of-tree build under the
+system temporary directory.
+
+### Standalone CMake
+
+```sh
+cmake -S . -B <build-root>/UIM/<preset> -DCMAKE_BUILD_TYPE=Release
+cmake --build <build-root>/UIM/<preset> --parallel
+ctest --test-dir <build-root>/UIM/<preset> --output-on-failure
 ```
 
 Consumer build (runtime or editor) adds UIM with `add_subdirectory()` and
