@@ -204,13 +204,16 @@ parent does not turn on `CXX` or require a C++ compiler.
 ## Build
 
 UIM is portable C17 maintained against the ZCSR maintenance baseline:
-Windows 10+, macOS 15+, Android 13+ (API 33+), Linux 2026. UIM owns no window
-or renderer, so OS-specific support is supplied by the host. A standalone
-configure uses CMake 3.16; the bridge and page-view targets inherit the
-consumer's engine build requirements. macOS source paths and the macOS CI job
-are present; this change has not built or run on a real Mac from the Windows
-side, and the first real macOS build verification runs in the macOS CI job and
-on-device script after the next push.
+Windows 10+, macOS 15+, Android 13+ (API 33+), Linux 2026 / SteamOS current
+PC baseline. UIM owns no window or renderer, so OS-specific support is supplied
+by the host. A standalone configure uses CMake 3.16; the bridge and page-view
+targets inherit the consumer's engine build requirements. Per-system backends,
+dependencies, verification evidence and unverified items are recorded in the
+single engine repository matrix:
+`zero-coupling-signal-router/docs/PLATFORM_VERIFICATION.md`. This repository's
+CI includes Linux and macOS jobs; a real build and run on each system is
+evidenced by that CI job and on-device verification, not by the Windows-side
+checkout.
 
 ### Workspace build entry
 
@@ -218,21 +221,19 @@ The canonical way to build a multi-repo checkout is the meta-repo entry script,
 run from the workspace root:
 
 ```sh
-python tools/zcsr_build.py --only UIM --build-root <build-root> --config Release
+python tools/zcsr_build.py --only UIM
 ```
 
 `--only` accepts `engine`, `UIM`, `runtime`, `editor`, `tools`, or `all`;
 `--build-root` and `--config` are optional. The script reads `components.json`
 for the fixed dependency order and defaults to an out-of-tree build under the
-system temporary directory.
+system temporary directory. On POSIX shells (Linux, macOS, Git Bash, MSYS2,
+WSL) the same entry can be reached through `sh tools/zcsr_build.sh --only
+UIM`; on Windows, run `python tools/zcsr_build.py` directly. The shell
+frontend does not add a second build path.
 
-### Standalone CMake
-
-```sh
-cmake -S . -B <build-root>/UIM/<preset> -DCMAKE_BUILD_TYPE=Release
-cmake --build <build-root>/UIM/<preset> --parallel
-ctest --test-dir <build-root>/UIM/<preset> --output-on-failure
-```
+A standalone configure uses the out-of-tree layout `<build-root>/<repo>/<preset>`,
+with the guard default `<checkout-parent>/build/zcsr`.
 
 Consumer build (runtime or editor) adds UIM with `add_subdirectory()` and
 supplies the engine targets, including `zcsr_ui`. `ZCSR_UIM_WITH_PAGE_MANAGER`
