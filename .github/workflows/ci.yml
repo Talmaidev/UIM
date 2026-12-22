@@ -1,4 +1,4 @@
-# Continuous integration for UIM: configure + build + CTest on Linux.
+# Continuous integration for UIM: configure + build + CTest on Linux and macOS.
 # Standalone UIM builds stay engine-independent; tests that require a consumer
 # providing zcsr_ui are not registered in this configuration.
 name: ci
@@ -34,3 +34,20 @@ jobs:
 
       - name: CTest
         run: ctest --test-dir ${{ runner.temp }}/zcsr-uim-build --output-on-failure
+
+  macos:
+    name: macOS (Clang, Release)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (standalone, out-of-tree)
+        run: >-
+          cmake -S . -B ${{ runner.temp }}/zcsr-uim-macos-build
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build ${{ runner.temp }}/zcsr-uim-macos-build --parallel
+
+      - name: CTest
+        run: ctest --test-dir ${{ runner.temp }}/zcsr-uim-macos-build --output-on-failure
