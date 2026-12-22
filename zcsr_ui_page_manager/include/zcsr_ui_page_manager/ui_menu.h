@@ -45,60 +45,72 @@
 extern "C" {
 #endif
 
-/* 一个菜单项 */
+/* A menu item. 一个菜单项。 */
 typedef struct {
-    const char* label;   /* 显示文字 */
-    int         id;      /* 选中时返回的 ID (调用者自定义, 建议 >= 0) */
-    bool        disabled;/* 禁用: 不可选中, 灰色显示 */
+    const char* label;   /* Display text / 显示文字 */
+    int         id;      /* ID returned on selection (caller-defined, recommended >= 0) / 选中时返回的 ID (调用者自定义, 建议 >= 0) */
+    bool        disabled;/* Disabled: not selectable, shown gray / 禁用: 不可选中, 灰色显示 */
 } zcsr_menu_item;
 
-/* 菜单配置 (调用者拥有, create 时复制所需字段) */
+/* Menu configuration; the caller owns it and required fields are copied at create.
+ * 菜单配置 (调用者拥有, create 时复制所需字段)。 */
 typedef struct {
-    const char*         title;       /* 标题 (NULL 表示无标题) */
-    const zcsr_menu_item* items;     /* 菜单项数组 */
-    int                 item_count;  /* 菜单项数量 */
-    int                 x;           /* 菜单左上角 x */
-    int                 y;           /* 菜单左上角 y (标题位置) */
-    int                 item_height; /* 每项高度 (像素, 默认 36) */
-    float               text_scale;  /* 文字缩放 (默认 2.0) */
+    const char*         title;       /* Title (NULL means no title) / 标题 (NULL 表示无标题) */
+    const zcsr_menu_item* items;     /* Menu item array / 菜单项数组 */
+    int                 item_count;  /* Menu item count / 菜单项数量 */
+    int                 x;           /* Menu top-left x / 菜单左上角 x */
+    int                 y;           /* Menu top-left y (title position) / 菜单左上角 y (标题位置) */
+    int                 item_height; /* Item height in pixels (default 36) / 每项高度 (像素, 默认 36) */
+    float               text_scale;  /* Text scale (default 2.0) / 文字缩放 (默认 2.0) */
 
-    /* 颜色 (均可为默认, 传 0 则用默认值) */
-    float title_r, title_g, title_b;       /* 标题颜色, 默认 1.0,0.9,0.5 */
-    float item_r,  item_g,  item_b;        /* 普通项文字色, 默认 0.8,0.8,0.8 */
-    float sel_r,   sel_g,   sel_b;         /* 选中项文字色, 默认 1.0,1.0,1.0 */
-    float sel_bg_r, sel_bg_g, sel_bg_b;    /* 选中项背景色, 默认 0.2,0.4,0.8 */
-    float disabled_r, disabled_g, disabled_b; /* 禁用项文字色, 默认 0.4,0.4,0.4 */
+    /* Colors; any may be default, passing 0 uses the default.
+     * 颜色 (均可为默认, 传 0 则用默认值)。 */
+    float title_r, title_g, title_b;       /* Title color, default 1.0,0.9,0.5 / 标题颜色, 默认 1.0,0.9,0.5 */
+    float item_r,  item_g,  item_b;        /* Normal item text color, default 0.8,0.8,0.8 / 普通项文字色, 默认 0.8,0.8,0.8 */
+    float sel_r,   sel_g,   sel_b;         /* Selected item text color, default 1.0,1.0,1.0 / 选中项文字色, 默认 1.0,1.0,1.0 */
+    float sel_bg_r, sel_bg_g, sel_bg_b;    /* Selected item background color, default 0.2,0.4,0.8 / 选中项背景色, 默认 0.2,0.4,0.8 */
+    float disabled_r, disabled_g, disabled_b; /* Disabled item text color, default 0.4,0.4,0.4 / 禁用项文字色, 默认 0.4,0.4,0.4 */
 } zcsr_menu_config;
 
 typedef struct zcsr_menu zcsr_menu;
 
-/* 创建菜单. buf 由调用者提供, 至少需要 sizeof(zcsr_menu) + 内部状态.
+/* Create the menu. buf is caller-supplied and at least sizeof(zcsr_menu) plus
+ * internal state. NULL means insufficient buf or invalid configuration.
+ * 创建菜单. buf 由调用者提供, 至少需要 sizeof(zcsr_menu) + 内部状态.
  * 返回 NULL 表示 buf 不足或配置无效. */
 zcsr_menu* zcsr_menu_create(void* buf, size_t bytes, const zcsr_menu_config* cfg);
 
-/* 销毁 (当前实现为空操作, 预留) */
+/* Destroy the menu (currently a reserved no-op). 销毁 (当前实现为空操作, 预留)。 */
 void zcsr_menu_destroy(zcsr_menu* menu);
 
-/* 处理按键. 返回:
+/* Handle a key. Return:
+ *   >=0: an item was confirmed; return its id
+ *   -1:  no confirmation (ordinary navigation or unhandled key)
+ *   -2:  ESC cancel
+ * 处理按键. 返回:
  *   >=0: 用户确认了某项, 返回该项的 id
  *   -1:  无确认 (普通导航或按键未处理)
  *   -2:  用户按了 ESC 取消
  */
 int zcsr_menu_handle_key(zcsr_menu* menu, zcsr_keycode key, zcsr_key_action action);
 
-/* 渲染菜单到当前 glrender 帧 (必须在 zcsr_gl_begin 之后, zcsr_gl_flush 之前调用) */
+/* Render the menu into the current zcsr_glrender frame (must be after
+ * zcsr_gl_begin and before zcsr_gl_flush).
+ * 渲染菜单到当前 zcsr_glrender 帧 (必须在 zcsr_gl_begin 之后, zcsr_gl_flush 之前调用) */
 void zcsr_menu_render(zcsr_menu* menu, zcsr_gl_renderer* renderer);
 
-/* 当前选中项的索引 (0-based), -1 表示无有效项 */
+/* Selected item index (0-based); -1 means no valid item.
+ * 当前选中项的索引 (0-based), -1 表示无有效项。 */
 int zcsr_menu_get_selected_index(const zcsr_menu* menu);
 
-/* 当前选中项的 id, -1 表示无有效项 */
+/* Selected item id; -1 means no valid item. 当前选中项的 id, -1 表示无有效项。 */
 int zcsr_menu_get_selected_id(const zcsr_menu* menu);
 
-/* 重置选择到第一个可用项 */
+/* Reset selection to the first available item. 重置选择到第一个可用项。 */
 void zcsr_menu_reset(zcsr_menu* menu);
 
-/* 手动设置选中项索引 (越界或禁用则忽略) */
+/* Manually set the selected index; out-of-range or disabled is ignored.
+ * 手动设置选中项索引 (越界或禁用则忽略)。 */
 void zcsr_menu_set_selected(zcsr_menu* menu, int index);
 
 #ifdef __cplusplus

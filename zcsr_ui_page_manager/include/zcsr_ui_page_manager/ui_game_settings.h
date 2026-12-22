@@ -58,102 +58,125 @@
 extern "C" {
 #endif
 
-/* ---- 控件类型 ---- */
+/* ---- Control types / 控件类型 ---- */
 typedef enum {
-    ZCSR_GAME_SETTINGS_DROPDOWN  = 0, /* 下拉选择: options[value], 点击展开选项列表 */
-    ZCSR_GAME_SETTINGS_SLIDER    = 1, /* 滑块: slider_value in [min,max], 可拖拽 */
-    ZCSR_GAME_SETTINGS_TOGGLE    = 2, /* 开关: toggle_value (true=开/false=关) */
-    ZCSR_GAME_SETTINGS_SEPARATOR = 3, /* 分组标题/分隔线, 不可选中 */
+    ZCSR_GAME_SETTINGS_DROPDOWN  = 0, /* Dropdown: options[value], click opens the option list / 下拉选择: options[value], 点击展开选项列表 */
+    ZCSR_GAME_SETTINGS_SLIDER    = 1, /* Slider: slider_value in [min,max], draggable / 滑块: slider_value in [min,max], 可拖拽 */
+    ZCSR_GAME_SETTINGS_TOGGLE    = 2, /* Toggle: toggle_value (true=on, false=off) / 开关: toggle_value (true=开/false=关) */
+    ZCSR_GAME_SETTINGS_SEPARATOR = 3, /* Group title/separator, not selectable / 分组标题/分隔线, 不可选中 */
 } zcsr_game_settings_ctrl_type;
 
-/* ---- 单个设置项 ----
+/* ---- Single setting item / 单个设置项 ----
+ * The caller owns the array; read value / slider_value / toggle_value after apply.
  * 调用者拥有数组, apply 后读取 value / slider_value / toggle_value. */
 typedef struct {
-    const char*       label;        /* 左侧标签 */
-    const char*       description;  /* 右侧信息面板说明 (NULL=无) */
+    const char*       label;        /* Left label / 左侧标签 */
+    const char*       description;  /* Right information panel description (NULL=none) / 右侧信息面板说明 (NULL=无) */
     zcsr_game_settings_ctrl_type type;
 
     /* --- DROPDOWN --- */
     const char** options;
     int          option_count;
-    int          value;            /* 已应用值 (索引) */
-    int          default_value;    /* 默认值 (create 时从 value 复制) */
+    int          value;            /* Applied value (index) / 已应用值 (索引) */
+    int          default_value;    /* Default value (copied from value at create) / 默认值 (create 时从 value 复制) */
 
     /* --- SLIDER --- */
     float min, max, step;
-    float slider_value;           /* 已应用值 */
-    float default_slider;         /* 默认值 (create 时从 slider_value 复制) */
+    float slider_value;           /* Applied value / 已应用值 */
+    float default_slider;         /* Default value (copied from slider_value at create) / 默认值 (create 时从 slider_value 复制) */
 
     /* --- TOGGLE --- */
-    bool  toggle_value;           /* 已应用值 */
-    bool  default_toggle;         /* 默认值 (create 时从 toggle_value 复制) */
+    bool  toggle_value;           /* Applied value / 已应用值 */
+    bool  default_toggle;         /* Default value (copied from toggle_value at create) / 默认值 (create 时从 toggle_value 复制) */
 
-    /* --- 内部暂存 (调用者不必初始化) --- */
+    /* --- Internal pending state (caller need not initialize) / 内部暂存 (调用者不必初始化) --- */
     int   pending_value;
     float pending_slider;
     bool  pending_toggle;
 } zcsr_game_settings_item;
 
-/* ---- 标签页 ---- */
+/* ---- Tab / 标签页 ---- */
 typedef struct {
-    const char*   name;    /* 标签页名称 */
-    zcsr_game_settings_item* items;   /* 该页设置项数组 */
-    int           count;   /* 项数 */
+    const char*   name;    /* Tab name / 标签页名称 */
+    zcsr_game_settings_item* items;   /* This tab's item array / 该页设置项数组 */
+    int           count;   /* Item count / 项数 */
 } zcsr_game_settings_tab;
 
-/* ---- 面板配置 ---- */
+/* ---- Panel configuration / 面板配置 ---- */
 typedef struct {
-    zcsr_game_settings_tab* tabs;        /* 标签页数组 */
-    int          tab_count;   /* 标签页数 */
-    int          x, y;        /* 面板左上角 */
-    int          width;       /* 面板总宽度 (含右侧信息栏) */
-    int          height;      /* 面板总高度 (含标签栏+底部按钮) */
-    int          item_height; /* 每项高度 (默认 32) */
-    float        text_scale;  /* 文字缩放；运行时传平台 dpi_scale（96 DPI = 1.0） */
+    zcsr_game_settings_tab* tabs;        /* Tab array / 标签页数组 */
+    int          tab_count;   /* Tab count / 标签页数 */
+    int          x, y;        /* Panel top-left corner / 面板左上角 */
+    int          width;       /* Total panel width (including the right information bar) / 面板总宽度 (含右侧信息栏) */
+    int          height;      /* Total panel height (including tab bar and bottom buttons) / 面板总高度 (含标签栏+底部按钮) */
+    int          item_height; /* Item height (default 32) / 每项高度 (默认 32) */
+    float        text_scale;  /* Text scale; pass the platform dpi_scale at runtime (96 DPI = 1.0) / 文字缩放；运行时传平台 dpi_scale（96 DPI = 1.0） */
 } zcsr_game_settings_config;
 
-typedef struct zcsr_game_settings zcsr_game_settings; /* 不透明 */
+typedef struct zcsr_game_settings zcsr_game_settings; /* Opaque / 不透明 */
 
-/* 创建面板. buf 由调用者提供, 至少 sizeof(zcsr_game_settings). 返回 NULL 表示配置无效. */
+/* Create the panel. buf is caller-supplied and at least sizeof(zcsr_game_settings);
+ * NULL means invalid configuration.
+ * 创建面板. buf 由调用者提供, 至少 sizeof(zcsr_game_settings). 返回 NULL 表示配置无效. */
 zcsr_game_settings* zcsr_game_settings_create(void* buf, size_t bytes, const zcsr_game_settings_config* cfg);
 void     zcsr_game_settings_destroy(zcsr_game_settings* s);
 
-/* 运行时更新面板边界并重新计算布局. 窗口大小变化后调用,
+/* Update panel bounds and recompute layout at runtime. Call after a window
+ * resize so the panel adapts to the new size. w<320 or h<200 is clamped to
+ * the minimum.
+ * 运行时更新面板边界并重新计算布局. 窗口大小变化后调用,
  * 使面板自适应新窗口尺寸. w<320 或 h<200 会被钳到最小值. */
 void zcsr_game_settings_set_bounds(zcsr_game_settings* s, int x, int y, int w, int h);
 
-/* 键盘事件处理.
+/* Handle a keyboard event.
+ * Return: 1=apply triggered (the caller applies real settings and calls
+ * zcsr_game_settings_apply), -1=cancel triggered (the caller calls
+ * zcsr_game_settings_cancel), 0=ordinary navigation/editing.
+ * 键盘事件处理.
  * 返回值: 1=用户触发应用(调用者应执行实际设置并调用 zcsr_game_settings_apply),
  *        -1=用户触发取消(调用者应调用 zcsr_game_settings_cancel),
  *         0=普通导航/编辑 */
 int  zcsr_game_settings_handle_key(zcsr_game_settings* s, zcsr_keycode key, zcsr_key_action action);
 
-/* 鼠标状态更新 (每帧一次, 在 zcsr_input_ext_pump 之后调用).
+/* Update mouse state once per frame, after zcsr_input_ext_pump. The previous
+ * frame state is tracked internally to detect click/drag edges.
+ * Return: 1=apply triggered, -1=cancel triggered, 0=ordinary navigation/editing.
+ * 鼠标状态更新 (每帧一次, 在 zcsr_input_ext_pump 之后调用).
  * 内部追踪上一帧状态以检测点击/拖拽边沿.
  * 返回值: 1=用户触发应用(调用者应执行实际设置并调用 zcsr_game_settings_apply),
  *        -1=用户触发取消(调用者应调用 zcsr_game_settings_cancel),
  *         0=普通导航/编辑 */
 int  zcsr_game_settings_update_mouse(zcsr_game_settings* s, const zcsr_mouse_state* mouse);
 
-/* 渲染面板 (必须在 zcsr_gl_begin 之后, zcsr_gl_flush 之前). */
+/* Render the panel (must be after zcsr_gl_begin and before zcsr_gl_flush).
+ * 渲染面板 (必须在 zcsr_gl_begin 之后, zcsr_gl_flush 之前). */
 void zcsr_game_settings_render(zcsr_game_settings* s, zcsr_gl_renderer* r);
 
-/* 把暂存值写入正式值 (调用者在收到 apply 事件后调用). */
+/* Write pending values into applied values (call after receiving the apply event).
+ * 把暂存值写入正式值 (调用者在收到 apply 事件后调用). */
 void zcsr_game_settings_apply(zcsr_game_settings* s);
 
-/* 丢弃暂存值, 恢复到上次应用的状态. */
+/* Discard pending values and restore the last applied state.
+ * 丢弃暂存值, 恢复到上次应用的状态. */
 void zcsr_game_settings_cancel(zcsr_game_settings* s);
 
-/* 重置所有项到默认值 (恢复 create 时保存的默认值到正式值和暂存值). */
+/* Reset every item to its default value (restore create-time defaults to both
+ * applied and pending values). 重置所有项到默认值 (恢复 create 时保存的默认值到正式值和暂存值). */
 void zcsr_game_settings_reset(zcsr_game_settings* s);
 
-/* 是否有未应用的修改. */
+/* Whether there are unapplied modifications. 是否有未应用的修改. */
 bool zcsr_game_settings_is_dirty(const zcsr_game_settings* s);
 
-/* 当前激活标签页索引. */
+/* Active tab index. 当前激活标签页索引. */
 int  zcsr_game_settings_active_tab(const zcsr_game_settings* s);
 
-/* ---- 编辑器接入：外部几何覆盖 ----
+/* ---- Editor integration: external geometry override / 编辑器接入：外部几何覆盖 ----
+ * Each internal tab, setting item, and bottom button is an independent node;
+ * formula layout writes the result into the node local_rect every frame. The
+ * editor or any host can take over any item: after a rect is supplied, formula
+ * layout no longer overrides it; NULL returns layout to formula control.
+ * An item is located by (tab_index, item_index), where item_index is the
+ * position inside that tab. false means an out-of-range index or empty panel.
  * 页面内部每个 tab / 每个设置项 / 每个底部按钮都是一个独立 node，公式布局每帧把
  * 结果写进 node 的 local_rect。编辑器（或任何宿主）可以接管其中任意一项：
  * 传 rect 后公式布局不再覆盖它，传 NULL 把布局交还公式。
@@ -168,18 +191,24 @@ bool zcsr_game_settings_override_item(zcsr_game_settings* s, int tab_index, int 
 bool zcsr_game_settings_override_button(zcsr_game_settings* s, int button_index,
                                         const zcsr_game_settings_rect* rect);
 
-/* 只读枚举：宿主按控件建镜像节点时需要知道有哪些控件、叫什么。 */
+/* Read-only enumeration: the host needs control names when building mirror nodes.
+ * 只读枚举：宿主按控件建镜像节点时需要知道有哪些控件、叫什么。 */
 int         zcsr_game_settings_tab_count(const zcsr_game_settings* s);
 const char* zcsr_game_settings_tab_name(const zcsr_game_settings* s, int tab_index);
 int         zcsr_game_settings_item_count(const zcsr_game_settings* s, int tab_index);
 const char* zcsr_game_settings_item_label(const zcsr_game_settings* s, int tab_index, int item_index);
-/* 读某项已应用值（value / slider / toggle 任选其一传 NULL 表示不关心）。
+/* Read an item's applied value; pass NULL for value / slider / toggle when
+ * that channel is not needed. The host uses this after Apply to connect the
+ * value to its own subsystem.
+ * 读某项已应用值（value / slider / toggle 任选其一传 NULL 表示不关心）。
  * 宿主在 Apply 之后用它把值接到自己的子系统上。 */
 bool zcsr_game_settings_get_item_value(const zcsr_game_settings* s, int tab_index, int item_index,
                                        int* value, float* slider, bool* toggle);
-const char* zcsr_game_settings_button_name(int button_index); /* 0=Apply 1=Cancel 2=Reset */
+const char* zcsr_game_settings_button_name(int button_index); /* 0=Apply 1=Cancel 2=Reset / 0=应用 1=取消 2=重置 */
 
-/* 读取控件当前矩形（几何权威在 node 里，覆盖后的值也会被读到）。 */
+/* Read the control's current rectangle; geometry authority is the node, and an
+ * overridden value is also returned.
+ * 读取控件当前矩形（几何权威在 node 里，覆盖后的值也会被读到）。 */
 bool zcsr_game_settings_get_tab_rect(const zcsr_game_settings* s, int tab_index,
                                      zcsr_game_settings_rect* out);
 bool zcsr_game_settings_get_item_rect(const zcsr_game_settings* s, int tab_index, int item_index,
@@ -187,7 +216,10 @@ bool zcsr_game_settings_get_item_rect(const zcsr_game_settings* s, int tab_index
 bool zcsr_game_settings_get_button_rect(const zcsr_game_settings* s, int button_index,
                                         zcsr_game_settings_rect* out);
 
-/* ---- 布局持久化：编辑器退出编辑态时把"人改过的几何"落盘 ----
+/* ---- Layout persistence: save host-edited geometry when the editor leaves
+ * edit mode / 布局持久化：编辑器退出编辑态时把"人改过的几何"落盘 ----
+ * Only overridden controls are written; formula positions are omitted so they
+ * adapt to the window. The plain-text file format has one control per line:
  * 只写被 override 的控件（公式位置不写，保持随窗口自适应）。
  * 文件格式是纯文本，一行一个控件：
  *   tab  <tab_index> <x> <y> <w> <h>
@@ -196,7 +228,11 @@ bool zcsr_game_settings_get_button_rect(const zcsr_game_settings* s, int button_
  * load 逐行调用对应的 override_*，所以载入后的布局立即生效；缺失文件返回 false。 */
 bool zcsr_game_settings_save_overrides(const zcsr_game_settings* s, const char* path);
 bool zcsr_game_settings_load_overrides(zcsr_game_settings* s, const char* path);
-/* ---- 组件颜色覆盖：颜色属于组件（UIM 的最小单位），不属于编辑器 ----
+/* ---- Component color override: color belongs to the component (UIM's minimal
+ * unit), not the editor / ---- 组件颜色覆盖：颜色属于组件（UIM 的最小单位），不属于编辑器 ----
+ * Pass NULL to restore the theme color. The range is 0..1, matching the
+ * rendering layer color convention. save/load_overrides persist the
+ * itemcolor / btncolor lines together.
  * 传 NULL 恢复主题色。值域 0..1，和渲染层的颜色约定一致。
  * save/load_overrides 会一起存盘（itemcolor / btncolor 行）。 */
 typedef struct { float r, g, b; } zcsr_game_settings_color;
