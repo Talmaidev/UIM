@@ -27,15 +27,19 @@ void zcsr_ui_page_manager_init(zcsr_ui_page_manager* pm) {
 
 zcsr_setting_page_id zcsr_ui_page_manager_create(zcsr_ui_page_manager* pm, const char* key) {
     size_t i;
+    size_t len;
     zcsr_setting_page* page;
     if (!pm || !key || !key[0]) return ZCSR_SETTING_PAGE_INVALID;
+    len = strlen(key);
+    /* Owned inline copy: keys that do not fit are rejected, never truncated. */
+    if (len >= (size_t)ZCSR_SETTING_PAGE_KEY_CAP) return ZCSR_SETTING_PAGE_INVALID;
     if (pm->count >= ZCSR_SETTING_PAGE_MANAGER_CAPACITY) return ZCSR_SETTING_PAGE_INVALID;
     if (pm->next_id == 0 || pm->next_id == UINT32_MAX) return ZCSR_SETTING_PAGE_INVALID;
     for (i = 0; i < pm->count; ++i)
         if (strcmp(pm->pages[i].key, key) == 0) return ZCSR_SETTING_PAGE_INVALID;
     page = &pm->pages[pm->count++];
     page->id = pm->next_id++;
-    page->key = key;
+    memcpy(page->key, key, len + 1u);
     page->visible = true;
     return page->id;
 }

@@ -76,6 +76,11 @@ set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 if(MSVC)
   add_compile_options(/utf-8)
+  # Contract fixtures hold large envelope/ack/sync structs on the main stack; the
+  # default 1 MB reserve is tight under debug. Enlarge the test-exe reserve only.
+  # A single envelope carries up to UIM_EDIT_MAX_OPS (512) PatchOps, so reserve
+  # 8 MB to keep the large envelope/ack locals off the risk of a guard page.
+  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /STACK:8388608")
 endif()
 
 # zcsr_uim_component = component registry, instances and property values.
@@ -111,7 +116,8 @@ set(UIM_COMPONENT_SOURCES
     src/uim_game_dpi.c
     src/uim_input_scale.c
     src/uim_text_input.c
-    src/uim_selection.c)
+    src/uim_selection.c
+    src/uim_value_model.c)
 add_library(zcsr_uim_component STATIC ${UIM_COMPONENT_SOURCES})
 add_library(zcsr_uim_core ALIAS zcsr_uim_component)
 target_include_directories(zcsr_uim_component PUBLIC
@@ -128,7 +134,10 @@ add_library(zcsr_uim_document STATIC
     src/uim_document.c
     src/uim_component_manager_persist.c
     src/uim_component_manager_presets.c
-    src/uim_component_runtime.c)
+    src/uim_component_runtime.c
+    src/uim_runtime_session.c
+    src/uim_edit_channel.c
+    src/uim_layout_document.c)
 target_link_libraries(zcsr_uim_document PUBLIC zcsr_uim_component)
 target_include_directories(zcsr_uim_document PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -147,7 +156,13 @@ target_link_libraries(zcsr_uim INTERFACE zcsr_uim_component zcsr_uim_document)
 
 set(PAGE_MANAGER_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/zcsr_ui_page_manager/src/page_manager.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/zcsr_ui_page_manager/src/pages/settings/settings_page.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/zcsr_ui_page_manager/src/pages/settings/settings_v2.c)
+# The render seam calls uipage_view_* (engine integration); consumer-only, so
+# standalone UIM stays engine-free.
+if(TARGET zcsr_ui)
+  list(APPEND PAGE_MANAGER_SOURCES
+      ${CMAKE_CURRENT_SOURCE_DIR}/zcsr_ui_page_manager/src/pages/settings/settings_v2_render.c)
+endif()
 # Legacy target name. Canonical concept: independent setting page container.
 option(ZCSR_UIM_WITH_PAGE_MANAGER "Build the independent setting page container target" ON)
 if(ZCSR_UIM_WITH_PAGE_MANAGER)
@@ -173,7 +188,7 @@ if(ZCSR_UIM_WITH_MENU AND TARGET zcsr_ui)
       $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
       $<BUILD_INTERFACE:${ZCSR_ENGINE_INCLUDE}>
       $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-  target_link_libraries(zcsr_ui_menu PUBLIC zcsr_ui zcsr_glrender)
+  target_link_libraries(zcsr_ui_menu PUBLIC zcsr_uim zcsr_ui)
 endif()
 
 # UIM owns the project document (.uireproj) and asset registry. Runtime and
@@ -313,6 +328,93 @@ target_include_directories(selection_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/in
 target_link_libraries(selection_test PRIVATE zcsr_uim_component)
 add_test(NAME uim_selection_contract COMMAND selection_test)
 
+# RuntimeSession / edit channel / layout document / value model contracts.
+add_executable(value_model_test tests/test_value_model.c)
+target_include_directories(value_model_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(value_model_test PRIVATE zcsr_uim_component)
+add_test(NAME uim_value_model_contract COMMAND value_model_test)
+
+# Portable fixture discovery: tests receive the source-tree fixture directory
+# through compile definitions so no machine-specific absolute path is baked in.
+set(UIM_LAYOUT_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/layout_document")
+set(UIM_SETTINGS_V2_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/settings_v2")
+set(UIM_SETTINGS_BASELINE_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/settings_baseline")
+
+add_executable(runtime_session_test tests/test_runtime_session.c)
+target_include_directories(runtime_session_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(runtime_session_test PRIVATE zcsr_uim_document)
+if(TARGET zcsr_ui_page_manager)
+  target_link_libraries(runtime_session_test PRIVATE zcsr_ui_page_manager)
+endif()
+add_test(NAME uim_runtime_session_contract COMMAND runtime_session_test)
+
+add_executable(edit_channel_test tests/test_edit_channel.c)
+target_include_directories(edit_channel_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(edit_channel_test PRIVATE zcsr_uim_document)
+if(TARGET zcsr_ui_page_manager)
+  target_link_libraries(edit_channel_test PRIVATE zcsr_ui_page_manager)
+endif()
+add_test(NAME uim_edit_channel_contract COMMAND edit_channel_test)
+
+add_executable(layout_document_test tests/test_layout_document.c)
+target_include_directories(layout_document_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_definitions(layout_document_test PRIVATE
+    UIM_LAYOUT_FIXTURE_DIR="${UIM_LAYOUT_FIXTURE_DIR}")
+target_link_libraries(layout_document_test PRIVATE zcsr_uim_document zcsr_uim_project)
+add_test(NAME uim_layout_document_contract COMMAND layout_document_test)
+
+# DPI input integration: absolute point divides dpi_scale once; relative deltas
+# scale through uim_game_dpi_delta / uim_InputScale sensitivity.
+add_executable(dpi_input_test tests/test_dpi_input.c)
+target_include_directories(dpi_input_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(dpi_input_test PRIVATE zcsr_uim_component)
+add_test(NAME uim_dpi_input_contract COMMAND dpi_input_test)
+
+# Four golden families (document / layout / paint / interaction) in one CI target.
+add_executable(uim_golden_tests
+    tests/golden/golden_main.c
+    tests/golden/golden_document.c
+    tests/golden/golden_layout.c
+    tests/golden/golden_paint.c
+    tests/golden/golden_interaction.c)
+target_include_directories(uim_golden_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/golden)
+target_compile_definitions(uim_golden_tests PRIVATE
+    UIM_LAYOUT_FIXTURE_DIR="${UIM_LAYOUT_FIXTURE_DIR}"
+    UIM_SETTINGS_V2_FIXTURE_DIR="${UIM_SETTINGS_V2_FIXTURE_DIR}"
+    UIM_SETTINGS_BASELINE_FIXTURE_DIR="${UIM_SETTINGS_BASELINE_FIXTURE_DIR}")
+target_link_libraries(uim_golden_tests PRIVATE zcsr_uim_project zcsr_uim_atoms)
+if(TARGET zcsr_ui_page_manager)
+  # Interaction golden exercises the document-driven settings v2 row, which
+  # ships in the page container library.
+  target_link_libraries(uim_golden_tests PRIVATE zcsr_ui_page_manager)
+endif()
+add_test(NAME uim_golden_tests COMMAND uim_golden_tests)
+if(ZCSR_ENGINE_INCLUDE)
+  target_include_directories(uim_golden_tests PRIVATE ${ZCSR_ENGINE_INCLUDE})
+endif()
+if(TARGET zcsr_ui)
+  # Paint golden needs the engine paint primitives; standalone UIM builds skip it.
+  target_compile_definitions(uim_golden_tests PRIVATE UIM_GOLDEN_WITH_PAINT=1)
+  if(TARGET zcsr_ui_paint)
+    target_link_libraries(uim_golden_tests PRIVATE zcsr_ui_paint)
+  endif()
+  if(TARGET zcsr_font)
+    # TextRun golden uses the real engine font provider with the embedded TTF.
+    target_link_libraries(uim_golden_tests PRIVATE zcsr_font)
+    if(ZCSR_ENGINE_INCLUDE)
+      get_filename_component(_zcsr_engine_root "${ZCSR_ENGINE_INCLUDE}" DIRECTORY)
+      if(EXISTS "${_zcsr_engine_root}/tests/data/test_ttf.h")
+        target_include_directories(uim_golden_tests PRIVATE
+            "${_zcsr_engine_root}/tests/data")
+        target_compile_definitions(uim_golden_tests PRIVATE
+            UIM_GOLDEN_EMBEDDED_FONT=1)
+      endif()
+    endif()
+  endif()
+endif()
+
 # One contract test for all header-only atoms: geometry, text layout, scroll,
 # focus, placement, formatting, progress, virtual list, easing, tabs, toasts.
 add_executable(atoms_test tests/test_atoms.c)
@@ -380,19 +482,34 @@ add_test(NAME uim_file_service_abi COMMAND file_service_test)
 # Settings is a page in zcsr_ui_page_manager, not an engine module.
 # Build this test only when both page manager and zcsr_ui are available.
 if(ZCSR_UIM_WITH_PAGE_MANAGER AND TARGET zcsr_ui)
-  add_executable(game_settings_overrides_test tests/test_game_settings_overrides.c)
-  target_include_directories(game_settings_overrides_test PRIVATE
+  # Document-driven settings page v2 (DPI sensitivity row real wiring).
+  add_executable(settings_v2_test tests/test_settings_v2.c)
+  target_include_directories(settings_v2_test PRIVATE
       ${ZCSR_ENGINE_INCLUDE})
-  target_link_libraries(game_settings_overrides_test PRIVATE
+  target_compile_definitions(settings_v2_test PRIVATE
+      UIM_SETTINGS_V2_FIXTURE_DIR="${UIM_SETTINGS_V2_FIXTURE_DIR}"
+      UIM_SETTINGS_BASELINE_FIXTURE_DIR="${UIM_SETTINGS_BASELINE_FIXTURE_DIR}")
+  target_link_libraries(settings_v2_test PRIVATE
       zcsr_ui_page_manager zcsr_ui zcsr_glrender zcsr_core)
-  add_test(NAME game_settings_overrides COMMAND game_settings_overrides_test)
+  add_test(NAME settings_v2 COMMAND settings_v2_test)
 
-  add_executable(game_settings_keys_test tests/test_game_settings_keys.c)
-  target_include_directories(game_settings_keys_test PRIVATE
+  # Old settings page behaviour golden baseline (frozen before v2 parity).
+  add_executable(settings_baseline_test tests/test_settings_baseline.c)
+  target_include_directories(settings_baseline_test PRIVATE
       ${ZCSR_ENGINE_INCLUDE})
-  target_link_libraries(game_settings_keys_test PRIVATE
+  target_compile_definitions(settings_baseline_test PRIVATE
+      UIM_SETTINGS_V2_FIXTURE_DIR="${UIM_SETTINGS_V2_FIXTURE_DIR}"
+      UIM_SETTINGS_BASELINE_FIXTURE_DIR="${UIM_SETTINGS_BASELINE_FIXTURE_DIR}")
+  target_link_libraries(settings_baseline_test PRIVATE
       zcsr_ui_page_manager zcsr_ui zcsr_glrender zcsr_core)
-  add_test(NAME game_settings_keys COMMAND game_settings_keys_test)
+  add_test(NAME settings_baseline COMMAND settings_baseline_test)
+
+  # Menu page migrated to document + Paint chain.
+  add_executable(menu_test tests/test_menu.c)
+  target_include_directories(menu_test PRIVATE ${ZCSR_ENGINE_INCLUDE})
+  target_link_libraries(menu_test PRIVATE
+      zcsr_ui_menu zcsr_ui_page_manager zcsr_ui zcsr_glrender zcsr_core)
+  add_test(NAME menu COMMAND menu_test)
 endif()
 
 # Every UIM test can be selected independently by module label.
@@ -402,36 +519,34 @@ set(ZCSR_UIM_TESTS
     uim_document_boundary uim_file_service_abi
     uim_input_scale_contract uim_text_input_contract
     uim_game_dpi_contract
-    uim_selection_contract uim_atoms_contract uim_atoms_stress_contract)
+    uim_selection_contract uim_atoms_contract uim_atoms_stress_contract
+    uim_value_model_contract uim_runtime_session_contract
+    uim_edit_channel_contract uim_layout_document_contract
+    uim_dpi_input_contract
+    uim_golden_tests)
 if(ZCSR_UIM_CPP_TEST_AVAILABLE)
   list(APPEND ZCSR_UIM_TESTS uim_cpp_consumer_contract uim_cpp_consumer_cxx14_contract)
 endif()
 if(ZCSR_UIM_WITH_PAGE_MANAGER)
   list(APPEND ZCSR_UIM_TESTS page_manager)
 endif()
-if(TARGET game_settings_overrides_test)
-  list(APPEND ZCSR_UIM_TESTS game_settings_overrides)
+if(TARGET settings_v2_test)
+  list(APPEND ZCSR_UIM_TESTS settings_v2)
 endif()
-if(TARGET game_settings_keys_test)
-  list(APPEND ZCSR_UIM_TESTS game_settings_keys)
+if(TARGET settings_baseline_test)
+  list(APPEND ZCSR_UIM_TESTS settings_baseline)
+endif()
+if(TARGET menu_test)
+  list(APPEND ZCSR_UIM_TESTS menu)
 endif()
 set_tests_properties(${ZCSR_UIM_TESTS} PROPERTIES
     LABELS "module;uim;fast")
 
-# UIM <-> ZCSR runtime bridge is already implemented under integrations/zcsr.
-# It is NOT a new UI feature: it is the only tested bridge that turns the UIM
-# document into real ZCSR_UI runtime nodes. Build it only when the consumer
-# provides zcsr_ui; standalone UIM builds stay engine-independent.
+# UIM <-> ZCSR runtime bridge retired with the engine zcsr_ui interactive widget
+# state machines (the old bridge -> ZCSR_UI draw chain
+# leaves together with the widget retirement; uim_page_render is the single
+# UIM -> Paint translator).
 if(TARGET zcsr_ui)
-  add_library(zcsr_uim_zcsr_bridge STATIC
-      integrations/zcsr/uim_zcsr_runtime_bridge.c)
-  target_include_directories(zcsr_uim_zcsr_bridge PUBLIC
-      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-      $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-      $<BUILD_INTERFACE:${ZCSR_ENGINE_INCLUDE}>
-      $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-  target_link_libraries(zcsr_uim_zcsr_bridge PUBLIC zcsr_uim zcsr_ui zcsr_camera_3d_persp)
-
   # Shared UIM document -> ZCSR_UI page renderer. Only built when the consumer
   # supplies zcsr_ui; standalone UIM stays engine-independent.
   add_library(zcsr_uim_page_view STATIC
@@ -443,25 +558,30 @@ if(TARGET zcsr_ui)
       $<BUILD_INTERFACE:${ZCSR_ENGINE_INCLUDE}>
       $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
   target_link_libraries(zcsr_uim_page_view PUBLIC
-      zcsr_uim zcsr_uim_zcsr_bridge zcsr_ui zcsr_glrender)
+      zcsr_uim zcsr_ui zcsr_glrender)
+  if(TARGET zcsr_ui_paint)
+    target_link_libraries(zcsr_uim_page_view PUBLIC zcsr_ui_paint)
+  endif()
+  if(TARGET zcsr_font)
+    target_link_libraries(zcsr_uim_page_view PUBLIC zcsr_font)
+  endif()
+  if(TARGET zcsr_assets)
+    target_link_libraries(zcsr_uim_page_view PUBLIC zcsr_assets)
+  endif()
 
-  add_executable(uim_zcsr_runtime_bridge_e2e
-      integrations/zcsr/uim_zcsr_runtime_bridge_e2e.c)
-  target_include_directories(uim_zcsr_runtime_bridge_e2e PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}/include
-      ${ZCSR_ENGINE_INCLUDE})
-  target_link_libraries(uim_zcsr_runtime_bridge_e2e PRIVATE
-      zcsr_uim_zcsr_bridge zcsr_ui zcsr_core)
-  add_test(NAME uim_zcsr_runtime_bridge_e2e
-           COMMAND uim_zcsr_runtime_bridge_e2e)
+  # Document-driven settings page tests render through the UIM->Paint chain.
+  foreach(_pv_consumer settings_v2_test settings_baseline_test menu_test uim_golden_tests)
+    if(TARGET ${_pv_consumer})
+      target_link_libraries(${_pv_consumer} PRIVATE zcsr_uim_page_view)
+    endif()
+  endforeach()
+  if(TARGET zcsr_ui_menu)
+    target_link_libraries(zcsr_ui_menu PUBLIC zcsr_uim_page_view)
+  endif()
 
-  # Module-scoped label for the bridge test added in this directory.
-  set_tests_properties(uim_zcsr_runtime_bridge_e2e PROPERTIES
-      LABELS "module;uim;fast")
-
-  # Bridge/page-view targets are created after the common install block, so
-  # append them to the same export set here.
-  install(TARGETS zcsr_uim_zcsr_bridge zcsr_uim_page_view
+  # The page-view target is created after the common install block, so append
+  # it to the same export set here.
+  install(TARGETS zcsr_uim_page_view
     EXPORT zcsr_uimTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}

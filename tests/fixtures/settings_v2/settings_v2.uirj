@@ -1,0 +1,20 @@
+UIRJ 3
+name "settings-v2"
+entry "settings"
+global 7 "settings-v2.key" none
+page 1 "settings"
+layout begin
+layout schema 1
+layout revision 7
+layout document_id "settings-v2-doc"
+layout page "settings"
+lnode "settings.page" "settings" "" "container" "settings page" visible 1 z 0 child 0 action "" rect 0 0 1200 680 anchors 1 0 0 1 1 0 0 0 0 meta ""
+lnode "settings.tabs" "settings" "settings.page" "container" "tab bar" visible 1 z 0 child 0 action "" rect 0 0 1200 40 anchors 0 0 0 1 1 0 0 0 0 meta ""
+lnode "settings.video.tab" "settings" "settings.tabs" "label" "video tab" visible 1 z 0 child 0 action "" rect 0 0 160 40 anchors 0 0 0 1 1 0 0 0 0 meta ""
+lnode "video.dpi.sensitivity.row" "settings" "settings.page" "container" "dpi row" visible 1 z 1 child 0 action "setting.video.dpi_multiplier" rect 20 120 1160 32 anchors 0 0 0 1 1 0 0 0 0 meta "min=0.05;max=20;step=0.05;precision=2"
+lnode "video.dpi.sensitivity.label" "settings" "video.dpi.sensitivity.row" "label" "dpi label" visible 1 z 0 child 0 action "" rect 20 0 300 32 anchors 0 0 0 1 1 0 0 0 0 meta ""
+lnode "video.dpi.sensitivity.numeric" "settings" "video.dpi.sensitivity.row" "numeric_field" "dpi numeric" visible 1 z 0 child 1 action "setting.video.dpi_multiplier" rect 340 0 120 32 anchors 0 0 0 1 1 0 0 0 0 meta "min=0.05;max=20;step=0.05;precision=2"
+lnode "video.dpi.sensitivity.slider" "settings" "video.dpi.sensitivity.row" "slider" "dpi slider" visible 1 z 0 child 2 action "setting.video.dpi_multiplier" rect 480 0 320 32 anchors 0 0 0 1 1 0 0 0 0 meta "min=0.05;max=20;step=0.05;precision=2"
+lnode "video.dpi.sensitivity.stepper" "settings" "video.dpi.sensitivity.row" "stepper" "dpi stepper" visible 1 z 0 child 3 action "setting.video.dpi_multiplier" rect 820 0 120 32 anchors 0 0 0 1 1 0 0 0 0 meta "min=0.05;max=20;step=0.05;precision=2"
+lnode "video.dpi.sensitivity.reset" "settings" "video.dpi.sensitivity.row" "button" "dpi reset" visible 1 z 0 child 4 action "setting.video.dpi_multiplier" rect 960 0 120 32 anchors 0 0 0 1 1 0 0 0 0 meta ""
+layout end

@@ -1,77 +1,18 @@
+/* Document-level runtime loop: advance only node state in MEMORY; do not
+ * write to disk or mark dirty. begin() snapshots the current page positions;
+ * end() restores them per node, so playback does not modify the document.
+ * Every entry point takes the session explicitly (ownership.md C1); there is
+ * no file-level active session and no file-level mutable runtime state.
+ * 文档级运行循环：只推进内存节点状态，不写盘、不置脏。全部入口显式接收 session。 */
 #include "uim_component_runtime.h"
+#include "uim_runtime_session_internal.h"
 #include "uim_component_registry.h"
-
-
 
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-typedef struct RuntimePropSnapshot {
-    uim_PropertyId id;
-    uim_Value value; /* deep-owned copy */
-} RuntimePropSnapshot;
-
-typedef struct RuntimeComponentSnapshot {
-    uim_ComponentInstanceInfo info;
-    size_t property_count;
-    RuntimePropSnapshot *properties;
-} RuntimeComponentSnapshot;
-
-typedef struct PageNodeSnapshot {
-    uim_NodeId id;
-    uim_NodeId parent_id;
-    uim_Rect rect;
-    uim_LayoutConstraints layout;
-    bool visible;
-    bool enabled;
-    int32_t z_order;
-    uim_ActionId action_id;
-    uint32_t child_order;
-    uim_Space space;
-    uim_Transform3 transform;
-    void *component_config;
-    size_t component_config_size;
-    size_t component_count;
-    RuntimeComponentSnapshot *components;
-} PageNodeSnapshot;
-
-typedef struct {
-    int64_t trigger;
-    int64_t selector;
-    int64_t effect;
-    int64_t amount;
-    double radius;
-    char tag[64];
-    int64_t target_page;
-} PageRule;
-
-/* The default tag literal plus its terminator must fit in tag[64]; a capacity
- * failure fails at compile time.
- * 默认 tag 字面量连同终止符必须完整装进 tag[64]；容量不足时在编译期失败。 */
-_Static_assert(sizeof("enemy") <= sizeof(((const PageRule *)0)->tag),
-               "PageRule.tag too small for the default \"enemy\" tag");
-
-static PageNodeSnapshot *g_snapshots = NULL;
-static size_t g_snapshot_count = 0u;
-static UIM_ComponentManager *g_snapshot_manager = NULL;
-static bool g_paused = false;
-/* Only a session established by begin() and matching manager/page is advanced
- * by tick. This prevents leftover tick calls after leaving playback or an old
- * tick after a page switch from silently modifying the document.
- * 只有 begin() 建立、且 manager/page 匹配的会话才会被 tick 推进。
- * 这样“退出播放后残留的 tick 调用”或“切页后的旧 tick”不会偷偷改文档。 */
-static bool g_active = false;
-static UIM_ComponentManager *g_active_manager = NULL;
-static uim_PageId g_active_page = uim_PAGE_INVALID;
-/* A goto effect cannot switch pages directly in the runtime; page switching
- * belongs to the host. This registers one request that the host takes each
- * frame. It is 1-based; 0 means no request.
- * goto 效果不能由 runtime 直接切页（切页是宿主的事），
- * 这里只登记一次请求，宿主每帧取走。1-based，0 表示没有请求。 */
-static int g_goto_request = 0;
 
 #define uim_runtime_MAX_NODES 100000u
 #define uim_runtime_MAX_TARGETS 256u
@@ -82,7 +23,7 @@ static double page_clamp_dt(double dt) {
     return dt;
 }
 
-/* ---------- Property reading / 属性读取 ---------- */
+/* ---------- Property reading / 属性读取 -------- */
 
 static bool page_prop_int(UIM_ComponentManager *manager, uim_ComponentInstanceId instance,
                           uim_PropertyId property, int64_t *out) {
@@ -137,6 +78,16 @@ static uim_ComponentInstanceId page_find_component(UIM_ComponentManager *manager
     return 0u;
 }
 
+typedef struct PageRule {
+    int64_t trigger;
+    int64_t selector;
+    int64_t effect;
+    int64_t amount;
+    double radius;
+    char tag[64];
+    int64_t target_page;
+} PageRule;
+
 static bool page_node_rule(UIM_ComponentManager *manager, uim_NodeId node_id, PageRule *out) {
     uim_ComponentInstanceId instance;
     int64_t v;
@@ -151,26 +102,20 @@ static bool page_node_rule(UIM_ComponentManager *manager, uim_NodeId node_id, Pa
     if (page_prop_int(manager, instance, uim_PROPERTY_SELECTOR, &v)) out->selector = v;
     if (page_prop_int(manager, instance, uim_PROPERTY_EFFECT, &v)) out->effect = v;
     if (page_prop_int(manager, instance, uim_PROPERTY_AMOUNT, &v)) out->amount = v;
-    if (page_prop_float(manager, instance, uim_PROPERTY_RADIUS, &out->radius)) { }
+    (void)page_prop_float(manager, instance, uim_PROPERTY_RADIUS, &out->radius);
     if (page_prop_int(manager, instance, uim_PROPERTY_TARGET_PAGE, &v)) out->target_page = v;
     page_prop_string(manager, instance, uim_PROPERTY_TAG, out->tag, sizeof(out->tag));
     return true;
 }
 
-/* ---------- Geometry / 几何 ---------- */
+/* ---------- Geometry / 几何 -------- */
 
 static void page_center(const uim_Rect *r, double *cx, double *cy) {
     *cx = (double)r->x + (double)r->width * 0.5;
     *cy = (double)r->y + (double)r->height * 0.5;
 }
 
-/* ---------- Snapshot / 快照 ---------- */
-
-static void runtime_value_free(uim_Value *value) {
-    if (value == NULL) return;
-    if (value->type == uim_VALUE_STRING) free((void *)value->as.string.data);
-    memset(value, 0, sizeof(*value));
-}
+/* ---------- Snapshot / 快照 -------- */
 
 static uim_Result runtime_value_copy(uim_Value *dst, uim_Value src) {
     memset(dst, 0, sizeof(*dst));
@@ -189,20 +134,6 @@ static uim_Result runtime_value_copy(uim_Value *dst, uim_Value src) {
         dst->as.string.size = src.as.string.size;
     }
     return uim_OK;
-}
-
-static void node_snapshot_free(PageNodeSnapshot *snap) {
-    size_t i, j;
-    if (snap == NULL) return;
-    free(snap->component_config);
-    snap->component_config = NULL;
-    for (i = 0; i < snap->component_count; ++i) {
-        for (j = 0; j < snap->components[i].property_count; ++j)
-            runtime_value_free(&snap->components[i].properties[j].value);
-        free(snap->components[i].properties);
-    }
-    free(snap->components);
-    memset(snap, 0, sizeof(*snap));
 }
 
 static bool node_snapshot_capture(UIM_ComponentManager *manager, const uim_NodeInfo *info,
@@ -246,17 +177,15 @@ static bool node_snapshot_capture(UIM_ComponentManager *manager, const uim_NodeI
             if (comp->properties == NULL) return false;
         }
         for (j = 0; j < comp->property_count; ++j) {
+            uim_Value owned = {0};
             if (uim_component_instance_property_get_at(
                     manager, comp->info.instance_id, j, &comp->properties[j].id,
                     &comp->properties[j].value) != uim_OK)
                 return false;
             /* Re-read into an owned copy: the manager value may be replaced by play. */
-            {
-                uim_Value owned = {0};
-                if (runtime_value_copy(&owned, comp->properties[j].value) != uim_OK)
-                    return false;
-                comp->properties[j].value = owned;
-            }
+            if (runtime_value_copy(&owned, comp->properties[j].value) != uim_OK)
+                return false;
+            comp->properties[j].value = owned;
         }
     }
     return true;
@@ -293,67 +222,56 @@ static void node_snapshot_restore(UIM_ComponentManager *manager, const PageNodeS
     }
 }
 
-bool uim_runtime_begin(UIM_ComponentManager *manager, uim_PageId page) {
+bool uim_runtime_begin(UIM_RuntimeSession *session, uim_PageId page) {
     size_t count = 0u;
     size_t i;
-    uim_runtime_end();
-    g_paused = false;
-    g_goto_request = 0;
-    if (manager == NULL || page == uim_PAGE_INVALID) return false;
-    if (uim_page_get_node_count(manager, page, &count) != uim_OK) return false;
-    if (count > uim_runtime_MAX_NODES) {
-        printf("[play] page too large for snapshot: %u\n", (unsigned)count);
-        return false;
-    }
+
+    if (session == NULL || session->manager == NULL || page == uim_PAGE_INVALID) return false;
+
+    uim_runtime_end(session);
+    session->paused = false;
+    session->goto_request = 0;
+
+    if (uim_page_get_node_count(session->manager, page, &count) != uim_OK) return false;
+    if (count > uim_runtime_MAX_NODES) return false;
+
     if (count > 0u) {
-        g_snapshots = (PageNodeSnapshot *)calloc(count, sizeof(*g_snapshots));
-        if (g_snapshots == NULL) return false;
+        session->snapshots = (PageNodeSnapshot *)calloc(count, sizeof(*session->snapshots));
+        if (session->snapshots == NULL) return false;
     }
-    g_snapshot_count = 0u;
+    session->snapshot_count = 0u;
+
     for (i = 0; i < count; ++i) {
         uim_NodeInfo info;
         PageNodeSnapshot *snap;
-        if (uim_page_get_node_at(manager, page, i, &info) != uim_OK) continue;
-        snap = &g_snapshots[g_snapshot_count];
-        if (!node_snapshot_capture(manager, &info, snap)) {
-            node_snapshot_free(snap);
-            for (size_t j = 0; j < g_snapshot_count; ++j)
-                node_snapshot_free(&g_snapshots[j]);
-            free(g_snapshots);
-            g_snapshots = NULL;
-            g_snapshot_count = 0u;
+        if (uim_page_get_node_at(session->manager, page, i, &info) != uim_OK) continue;
+        snap = &session->snapshots[session->snapshot_count];
+        if (!node_snapshot_capture(session->manager, &info, snap)) {
+            internal_session_clear_snapshots(session);
             return false;
         }
-        g_snapshot_count++;
+        session->snapshot_count++;
     }
-    g_snapshot_manager = manager;
-    g_active = true;
-    g_active_manager = manager;
-    g_active_page = page;
+    session->active = true;
+    session->active_page = page;
     return true;
 }
 
-void uim_runtime_end(void) {
+void uim_runtime_end(UIM_RuntimeSession *session) {
     size_t i;
-    if (g_snapshot_manager != NULL) {
-        for (i = 0; i < g_snapshot_count; ++i)
-            node_snapshot_restore(g_snapshot_manager, &g_snapshots[i]);
+    if (session == NULL) return;
+    if (session->manager != NULL) {
+        for (i = 0; i < session->snapshot_count; ++i)
+            node_snapshot_restore(session->manager, &session->snapshots[i]);
     }
-    if (g_snapshots != NULL) {
-        for (i = 0; i < g_snapshot_count; ++i) node_snapshot_free(&g_snapshots[i]);
-        free(g_snapshots);
-    }
-    g_snapshots = NULL;
-    g_snapshot_count = 0u;
-    g_snapshot_manager = NULL;
-    g_active = false;
-    g_active_manager = NULL;
-    g_active_page = uim_PAGE_INVALID;
-    g_paused = false;
-    g_goto_request = 0;
+    internal_session_clear_snapshots(session);
+    session->active = false;
+    session->active_page = uim_PAGE_INVALID;
+    session->paused = false;
+    session->goto_request = 0;
 }
 
-/* ---------- Selector / 选择器 ---------- */
+/* ---------- Selector / 选择器 -------- */
 
 static bool page_starts_with(const char *text, const char *prefix) {
     if (!text || !prefix) return false;
@@ -365,8 +283,6 @@ static bool page_starts_with(const char *text, const char *prefix) {
     return true;
 }
 
-/* Collect targets matched by the rule selector, excluding self. Returns the
- * count. 收集 rule 的选择器命中的目标（不含自己）。返回数量。 */
 static size_t page_select_targets(UIM_ComponentManager *manager, uim_PageId page,
                                   uim_NodeId self, const PageRule *rule,
                                   uim_NodeId *out, size_t cap) {
@@ -426,7 +342,7 @@ static size_t page_select_targets(UIM_ComponentManager *manager, uim_PageId page
     return hits;
 }
 
-/* ---------- Effect / 效果 ---------- */
+/* ---------- Effect / 效果 -------- */
 
 static void page_apply_damage(UIM_ComponentManager *manager, uim_NodeId target,
                               const PageRule *rule) {
@@ -434,7 +350,7 @@ static void page_apply_damage(UIM_ComponentManager *manager, uim_NodeId target,
     int64_t current = 0;
     uim_Value value;
     uim_NodeInfo info;
-    if (hp == 0u) return;                       /* 没有 Health 的目标不掉血 */
+    if (hp == 0u) return;
     if (!page_prop_int(manager, hp, uim_PROPERTY_HP, &current)) return;
     current -= rule->amount;
     if (current < 0) current = 0;
@@ -450,7 +366,7 @@ static void page_apply_damage(UIM_ComponentManager *manager, uim_NodeId target,
 static void page_apply_move(UIM_ComponentManager *manager, uim_NodeId target,
                             const PageRule *rule, double dt) {
     uim_NodeInfo info;
-    double delta = (double)rule->amount * dt;   /* tick：px/s；click 时 dt=0 → 见下 */
+    double delta = (double)rule->amount * dt;
     if (uim_node_get(manager, target, &info) != uim_OK) return;
     info.local_rect.x = (float)((double)info.local_rect.x + delta);
     (void)uim_node_set_rect(manager, target, info.local_rect);
@@ -464,12 +380,11 @@ static void page_apply_move_instant(UIM_ComponentManager *manager, uim_NodeId ta
     (void)uim_node_set_rect(manager, target, info.local_rect);
 }
 
-static void page_apply_effect(UIM_ComponentManager *manager, uim_PageId page,
-                              uim_NodeId self, const PageRule *rule, double dt) {
+static void page_apply_effect(UIM_ComponentManager *manager, UIM_RuntimeSession *session,
+                              uim_PageId page, uim_NodeId self, const PageRule *rule, double dt) {
     uim_NodeId targets[uim_runtime_MAX_TARGETS];
     size_t n;
     size_t i;
-    (void)page;
     n = page_select_targets(manager, page, self, rule, targets, uim_runtime_MAX_TARGETS);
     for (i = 0; i < n; ++i) {
         switch (rule->effect) {
@@ -484,7 +399,7 @@ static void page_apply_effect(UIM_ComponentManager *manager, uim_PageId page,
                 (void)uim_node_set_visible(manager, targets[i], false);
                 break;
             case uim_RULE_EFFECT_GOTO:
-                if (rule->target_page > 0) g_goto_request = (int)rule->target_page;
+                if (rule->target_page > 0) session->goto_request = (int)rule->target_page;
                 break;
             default:
                 break;
@@ -492,10 +407,8 @@ static void page_apply_effect(UIM_ComponentManager *manager, uim_PageId page,
     }
 }
 
-/* ---------- tick ---------- */
+/* ---------- tick -------- */
 
-/* Apply one Motion displacement to a node; do nothing without a Motion
- * component. 对一个节点累加一次 Motion 的位移；没有 Motion 组件则什么都不做。 */
 static void page_tick_motion(UIM_ComponentManager *manager, uim_NodeId node_id, double dt,
                              const uim_NodeInfo *info) {
     size_t component_count = 0u;
@@ -528,52 +441,61 @@ static void page_tick_motion(UIM_ComponentManager *manager, uim_NodeId node_id, 
     }
 }
 
-static void page_tick_node(UIM_ComponentManager *manager, uim_PageId page, uim_NodeId node_id,
-                           double dt) {
+static void page_tick_node(UIM_ComponentManager *manager, UIM_RuntimeSession *session,
+                           uim_PageId page, uim_NodeId node_id, double dt) {
     uim_NodeInfo info;
     PageRule rule;
     if (uim_node_get(manager, node_id, &info) != uim_OK) return;
     if (!info.enabled || !info.visible) return;
     page_tick_motion(manager, node_id, dt, &info);
     if (page_node_rule(manager, node_id, &rule) && rule.trigger == uim_RULE_TRIGGER_TICK) {
-        page_apply_effect(manager, page, node_id, &rule, dt);
+        page_apply_effect(manager, session, page, node_id, &rule, dt);
     }
 }
 
-void uim_runtime_tick(UIM_ComponentManager *manager, uim_PageId page, double dt) {
+void uim_runtime_tick(UIM_RuntimeSession *session, uim_PageId page, double dt) {
     size_t count = 0u;
-    if (!g_active || g_paused) return;
-    if (manager == NULL || manager != g_active_manager || page != g_active_page) return;
+    size_t i;
+    if (session == NULL) return;
+    /* Tick advances only while Playing, not paused, after begin(), and only
+     * for the matching active manager/page. 仅在 Playing、未暂停、已 begin 且
+     * manager/page 匹配时推进。 */
+    if (session->run_mode != uim_RUN_MODE_PLAYING) return;
+    if (session->paused) return;
+    if (!session->active || session->manager == NULL || page != session->active_page) return;
+
     dt = page_clamp_dt(dt);
     if (dt <= 0.0) return;
-    if (uim_page_get_node_count(manager, page, &count) != uim_OK) return;
+    if (uim_page_get_node_count(session->manager, page, &count) != uim_OK) return;
     if (count > uim_runtime_MAX_NODES) return;
-    for (size_t i = 0; i < count; ++i) {
+    for (i = 0; i < count; ++i) {
         uim_NodeInfo info;
-        if (uim_page_get_node_at(manager, page, i, &info) != uim_OK) continue;
-        page_tick_node(manager, page, info.id, dt);
+        if (uim_page_get_node_at(session->manager, page, i, &info) != uim_OK) continue;
+        page_tick_node(session->manager, session, page, info.id, dt);
     }
 }
 
-/* ---------- Hit test and click / 命中与点击 ---------- */
+/* ---------- Hit test and click / 命中与点击 -------- */
 
-uim_NodeId uim_runtime_pick_ex(UIM_ComponentManager *manager, uim_PageId page,
-                                float x, float y,
-                                uim_RuntimeProjectNodeFn project, void *project_user) {
+uim_NodeId uim_runtime_pick_ex(UIM_RuntimeSession *session, uim_PageId page,
+                               float x, float y,
+                               uim_RuntimeProjectNodeFn project, void *project_user) {
     size_t count = 0u;
     uim_NodeId best = uim_NODE_INVALID;
     int32_t best_z = 0;
     size_t i;
-    if (manager == NULL || page == uim_PAGE_INVALID) return uim_NODE_INVALID;
-    if (uim_page_get_node_count(manager, page, &count) != uim_OK) return uim_NODE_INVALID;
+    if (session == NULL || session->manager == NULL || page == uim_PAGE_INVALID)
+        return uim_NODE_INVALID;
+    if (uim_page_get_node_count(session->manager, page, &count) != uim_OK)
+        return uim_NODE_INVALID;
     if (count > uim_runtime_MAX_NODES) return uim_NODE_INVALID;
     for (i = 0; i < count; ++i) {
         uim_NodeInfo info;
         uim_Rect hit_rect;
-        if (uim_page_get_node_at(manager, page, i, &info) != uim_OK) continue;
+        if (uim_page_get_node_at(session->manager, page, i, &info) != uim_OK) continue;
         if (!info.visible || !info.enabled) continue;
         if (info.space == uim_SPACE_3D) {
-            if (project == NULL || !project(project_user, manager, &info, &hit_rect))
+            if (project == NULL || !project(project_user, session->manager, &info, &hit_rect))
                 continue;
             if (hit_rect.width <= 0.0f || hit_rect.height <= 0.0f) continue;
         } else {
@@ -583,8 +505,7 @@ uim_NodeId uim_runtime_pick_ex(UIM_ComponentManager *manager, uim_PageId page,
         if (x < hit_rect.x || y < hit_rect.y ||
             x > hit_rect.x + hit_rect.width ||
             y > hit_rect.y + hit_rect.height) continue;
-        /* Later-drawn nodes (higher z, then higher id) are on top and win the
-         * hit test. 后绘制（z 更大 / id 更大）的在上层，优先命中。 */
+        /* Later-drawn nodes (higher z, then higher id) are on top and win. */
         if (best == uim_NODE_INVALID || info.z_order > best_z ||
             (info.z_order == best_z && info.id > best)) {
             best = info.id;
@@ -594,47 +515,54 @@ uim_NodeId uim_runtime_pick_ex(UIM_ComponentManager *manager, uim_PageId page,
     return best;
 }
 
-uim_NodeId uim_runtime_pick(UIM_ComponentManager *manager, uim_PageId page,
-                             float x, float y) {
-    return uim_runtime_pick_ex(manager, page, x, y, NULL, NULL);
+uim_NodeId uim_runtime_pick(UIM_RuntimeSession *session, uim_PageId page, float x, float y) {
+    return uim_runtime_pick_ex(session, page, x, y, NULL, NULL);
 }
 
-int uim_runtime_fire_click(UIM_ComponentManager *manager, uim_PageId page,
-                            uim_NodeId node_id) {
+int uim_runtime_fire_click(UIM_RuntimeSession *session, uim_PageId page, uim_NodeId node_id) {
     PageRule rule;
-    if (!g_active || manager != g_active_manager || page != g_active_page) return 0;
+    if (session == NULL) return 0;
+    if (!session->active || session->manager == NULL || page != session->active_page) return 0;
     if (node_id == uim_NODE_INVALID) return 0;
-    if (!page_node_rule(manager, node_id, &rule)) return 0;
+    if (!page_node_rule(session->manager, node_id, &rule)) return 0;
     if (rule.trigger != uim_RULE_TRIGGER_CLICK) return 0;
-    page_apply_effect(manager, page, node_id, &rule, 0.0);
+    page_apply_effect(session->manager, session, page, node_id, &rule, 0.0);
     return 1;
 }
 
-uim_NodeId uim_runtime_click_ex(UIM_ComponentManager *manager, uim_PageId page,
+uim_NodeId uim_runtime_click_ex(UIM_RuntimeSession *session, uim_PageId page,
                                  float x, float y,
                                  uim_RuntimeProjectNodeFn project, void *project_user) {
-    uim_NodeId hit = uim_runtime_pick_ex(manager, page, x, y, project, project_user);
-    if (hit != uim_NODE_INVALID) (void)uim_runtime_fire_click(manager, page, hit);
+    uim_NodeId hit = uim_runtime_pick_ex(session, page, x, y, project, project_user);
+    if (hit != uim_NODE_INVALID) (void)uim_runtime_fire_click(session, page, hit);
     return hit;
 }
 
-uim_NodeId uim_runtime_click(UIM_ComponentManager *manager, uim_PageId page,
-                              float x, float y) {
-    return uim_runtime_click_ex(manager, page, x, y, NULL, NULL);
+uim_NodeId uim_runtime_click(UIM_RuntimeSession *session, uim_PageId page, float x, float y) {
+    return uim_runtime_click_ex(session, page, x, y, NULL, NULL);
 }
 
-int uim_runtime_take_goto_request(void) {
-    int request = g_goto_request;
-    g_goto_request = 0;
+int uim_runtime_take_goto_request(UIM_RuntimeSession *session) {
+    int request;
+    if (session == NULL) return 0;
+    request = session->goto_request;
+    session->goto_request = 0;
     return request;
 }
 
-void uim_runtime_set_paused(bool paused) { g_paused = paused; }
-bool uim_runtime_paused(void) { return g_paused; }
+void uim_runtime_set_paused(UIM_RuntimeSession *session, bool paused) {
+    if (session != NULL) session->paused = paused;
+}
 
-void uim_runtime_step(UIM_ComponentManager *manager, uim_PageId page) {
-    bool was_paused = g_paused;
-    g_paused = false;
-    uim_runtime_tick(manager, page, 1.0 / 60.0);
-    g_paused = was_paused;
+bool uim_runtime_paused(const UIM_RuntimeSession *session) {
+    return session != NULL && session->paused;
+}
+
+void uim_runtime_step(UIM_RuntimeSession *session, uim_PageId page) {
+    bool was_paused;
+    if (session == NULL) return;
+    was_paused = session->paused;
+    session->paused = false;
+    uim_runtime_tick(session, page, 1.0 / 60.0);
+    session->paused = was_paused;
 }

@@ -1,0 +1,15 @@
+UIRJ 3
+name "passthrough"
+entry "settings"
+legacy_unknown_body "retain me"
+page 1 "settings"
+node "row.group" "" 1 0 0 1200 600 0 0 0 0 0 0 1 1 1 1 1 0 0 0 0 0 1 1 0 0 0 - 0
+layout begin
+layout schema 1
+layout revision 3
+layout document_id "passthrough-doc"
+layout page "settings"
+layout unknown_layout_field "keep-me-too"
+lnode "video.refresh_rate" "settings" "" "dropdown" "row video" visible 1 z 0 child 0 action "setting.video.refresh_rate" rect 20 60 260 32 anchors 0 0 0 1 1 0 0 0 0 meta "options=30;60;120"
+layout unknown_tail "also keep"
+layout end

@@ -1,25 +1,41 @@
 #ifndef UIM_PAGE_RENDER_H
 #define UIM_PAGE_RENDER_H
 
-/* Render a document page into the given viewport rectangle (top-left
- * view_x/view_y, size view_w/view_h). Editor PLAY mode and the packaged
- * player share one drawing implementation to avoid two rendering paths
- * drifting. The document is read only; no node state is modified.
- * 把文档页面画到指定视口矩形（左上角 view_x/view_y，尺寸 view_w/view_h）。
- * 编辑器 PLAY 模式与打包 player 共用同一份绘制实现，避免两套渲染漂移。
- * 只读文档，不修改任何节点状态。 */
+/* Render a document page into the given viewport rectangle. The document is
+ * read only; no node state is modified.
+ * 把文档页面画到指定视口矩形；只读文档，不修改任何节点状态。
+ *
+ * Signature migration (W2 runtime/editor packages update the two call sites):
+ *
+ *   Retired old signature (no file-level state is kept any more):
+ *     bool zcsr_page_render(zcsr_gl_renderer* renderer,
+ *                           const UIM_ComponentManager* manager,
+ *                           uim_PageId page,
+ *                           int x, int y, int w, int h,
+ *                           const char* project_root);
+ *
+ *   Current signature: the caller owns and passes the view explicitly. Multiple
+ *   views may coexist; they share no state. The old single shared view was
+ *   removed (it serialized player and editor previews and leaked renderer state).
+ *
+ * 签名迁移（W2 runtime/editor 包更新两处调用点：zcsr_runtime/player/player_module.c、
+ * zcsr_editor/src/editor_document.c）。旧签名内部的文件级单例 view 已移除；新签名由
+ * 调用方显式持有并传入 UIPageView，多 view 并存互不污染。
+ */
 
 #include "uim_project.h"
+#include "uim_page_view.h"
 
 #include "zcsr/gl_render.h"
 
 #include <stdbool.h>
 
-bool zcsr_page_render(zcsr_gl_renderer *renderer,
-                      const UIM_ComponentManager *manager,
+bool zcsr_page_render(UIPageView* view,
+                      zcsr_gl_renderer* renderer,
+                      const UIM_ComponentManager* manager,
                       uim_PageId page,
                       int view_x, int view_y,
                       int view_w, int view_h,
-                      const char *project_root);
+                      const char* project_root);
 
 #endif

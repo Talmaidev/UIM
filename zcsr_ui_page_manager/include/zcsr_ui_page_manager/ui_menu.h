@@ -1,49 +1,46 @@
-/* integration/menu_ui.h — reusable menu UI component (based on zcsr_glrender + input).
+/* ui_menu.h — reusable vertical menu, document/atom + Paint chain.
  *
  * Reusable vertical menu: a title plus multiple items, with keyboard navigation
- * and highlight. Features: Up/Down or W/S navigation; Enter/Space confirm;
- * ESC cancel; selected-item highlight; disabled items skipped and grayed;
- * configurable position, size, and colors; zero heap allocation with caller
- * memory.
+ * and highlight. Interaction is a pure state machine; drawing goes through the
+ * UIM document (component manager / page nodes) translated to neutral Paint
+ * primitives by the shared UIPageView chain. The menu never calls any GL fill
+ * rect / text primitive directly.
  *
- * 通用菜单 UI 组件 (基于 zcsr_glrender + input).
- *
- * 可复用的垂直菜单: 标题 + 多个菜单项, 支持键盘导航和高亮.
+ * 通用垂直菜单：标题 + 多个菜单项，键盘导航与高亮。交互为纯状态机；绘制经 UIM
+ * 文档（组件管理器 / 页面节点）由共享 UIPageView 链翻译成中立 Paint 原语；菜单
+ * 不再直接调用任何 GL fill rect / text 原语。
  *
  * 特性:
  *   - 键盘上下导航 (Up/Down / W/S)
  *   - Enter/Space 确认, ESC 取消
- *   - 当前选中项高亮 (背景色 + 文字色)
+ *   - 当前选中项高亮 (背景节点 + 文字色)
  *   - 支持禁用项 (跳过, 灰色显示)
- *   - 自定义位置/尺寸/颜色
- *   - 零堆分配: 调用者提供内存
+ *   - 位置/尺寸/颜色经文档节点属性承载
  *
- * 用法:
- *   zcsr_menu_item items[] = {
- *     { "Start Game",  MENU_START,  false },
- *     { "Options",     MENU_OPTS,   false },
- *     { "Quit",        MENU_QUIT,   false },
- *   };
- *   zcsr_menu* menu = zcsr_menu_create(buf, sizeof buf, &(zcsr_menu_config){
- *     .title = "MAIN MENU",
- *     .items = items, .item_count = 3,
- *     .x = 100, .y = 100, .item_height = 40,
- *   });
- *   // 主循环:
- *   zcsr_menu_handle_key(menu, key, action);  // 返回选中 id 或 -1
- *   zcsr_menu_render(menu, renderer);
+ * 渲染契约:
+ *   - 调用方持有并借用 UIPageView（字体提供方 / DPI 由视图供给）；
+ *   - `zcsr_menu_render` 走 `uipage_view_render`（提交 GL）；
+ *   - `zcsr_menu_build_paint` 走 `uipage_view_build_paint`（无头，取 Paint 缓冲）。
+ *
+ * 调用方迁移：当前仓内无旧 `zcsr_glrender` 直接调用方。旧自绘签名
+ * `zcsr_menu_render(menu, renderer)` 已替换为视图链渲染；新增 build_paint 无头路径。
  */
 #ifndef ZCSR_MENU_UI_H
 #define ZCSR_MENU_UI_H
 
-#include "zcsr/gl_render.h"
 #include "zcsr/input.h"
+#include "uim_types.h"
 #include <stdbool.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+struct UIPageView;
+struct zcsr_gl_renderer;
+struct zcsr_paint_buffer;
+struct zcsr_paint_target;
 
 /* A menu item. 一个菜单项。 */
 typedef struct {
@@ -74,13 +71,14 @@ typedef struct {
 
 typedef struct zcsr_menu zcsr_menu;
 
-/* Create the menu. buf is caller-supplied and at least sizeof(zcsr_menu) plus
- * internal state. NULL means insufficient buf or invalid configuration.
- * 创建菜单. buf 由调用者提供, 至少需要 sizeof(zcsr_menu) + 内部状态.
- * 返回 NULL 表示 buf 不足或配置无效. */
+/* Create the menu. buf is caller-supplied and at least sizeof(zcsr_menu); the
+ * owned UIM component manager and per-node arrays are allocated internally.
+ * NULL means insufficient buf or invalid configuration.
+ * 创建菜单. buf 由调用者提供, 至少 sizeof(zcsr_menu)；内部持有 UIM 组件管理器与
+ * 逐节点数组。返回 NULL 表示 buf 不足或配置无效. */
 zcsr_menu* zcsr_menu_create(void* buf, size_t bytes, const zcsr_menu_config* cfg);
 
-/* Destroy the menu (currently a reserved no-op). 销毁 (当前实现为空操作, 预留)。 */
+/* Destroy the menu: releases the owned manager and node arrays. 销毁菜单：释放所持管理器与节点数组。 */
 void zcsr_menu_destroy(zcsr_menu* menu);
 
 /* Handle a key. Return:
@@ -94,10 +92,19 @@ void zcsr_menu_destroy(zcsr_menu* menu);
  */
 int zcsr_menu_handle_key(zcsr_menu* menu, zcsr_keycode key, zcsr_key_action action);
 
-/* Render the menu into the current zcsr_glrender frame (must be after
- * zcsr_gl_begin and before zcsr_gl_flush).
- * 渲染菜单到当前 zcsr_glrender 帧 (必须在 zcsr_gl_begin 之后, zcsr_gl_flush 之前调用) */
-void zcsr_menu_render(zcsr_menu* menu, zcsr_gl_renderer* renderer);
+/* Render through the Paint chain into the current frame. The view is borrowed
+ * for the call; the menu feeds its own manager + page to uipage_view_render.
+ * 经 Paint 链渲染当前帧。view 为借用；菜单把自有 manager + page 交给 uipage_view_render。 */
+bool zcsr_menu_render(zcsr_menu* menu, struct UIPageView* view,
+                      struct zcsr_gl_renderer* renderer, int x, int y, int w, int h);
+
+/* Headless Paint build: translate the menu page into the view's buffer without
+ * a GL context. The buffer remains owned by the view.
+ * 无头 Paint 构建：不走 GL，把菜单页面翻译进视图缓冲；缓冲归视图所有。 */
+bool zcsr_menu_build_paint(zcsr_menu* menu, struct UIPageView* view,
+                           int x, int y, int w, int h,
+                           struct zcsr_paint_buffer** out_buffer,
+                           struct zcsr_paint_target* out_target);
 
 /* Selected item index (0-based); -1 means no valid item.
  * 当前选中项的索引 (0-based), -1 表示无有效项。 */
@@ -112,6 +119,9 @@ void zcsr_menu_reset(zcsr_menu* menu);
 /* Manually set the selected index; out-of-range or disabled is ignored.
  * 手动设置选中项索引 (越界或禁用则忽略)。 */
 void zcsr_menu_set_selected(zcsr_menu* menu, int index);
+
+/* Runtime-supplied DPI scale (>0); stored for the Paint chain. 运行时供给的 DPI 比例；供 Paint 链使用。 */
+void zcsr_menu_set_dpi_scale(zcsr_menu* menu, float dpi_scale);
 
 #ifdef __cplusplus
 }

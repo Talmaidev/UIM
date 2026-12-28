@@ -21,6 +21,7 @@
  * stable_key / display_name_key / category_key 仍由调用方持有。
  */
 #include "uim_component_registry.h"
+#include "uim_test_hooks.h"
 #include "uim_input_scale.h"
 
 #include <stdlib.h>
@@ -274,6 +275,16 @@ uim_Result uim_component_instance_attach_registered(
     return uim_OK;
 }
 
+static double sibling_number(UIM_ComponentManager *manager, uim_ComponentInstanceId instance_id,
+                            uim_PropertyId property_id, double fallback) {
+    uim_Value v;
+    if (uim_component_instance_get_property(manager, instance_id, property_id, &v) != uim_OK)
+        return fallback;
+    if (v.type == uim_VALUE_FLOAT64) return v.as.real;
+    if (v.type == uim_VALUE_INT64) return (double)v.as.integer;
+    return fallback;
+}
+
 uim_Result uim_component_instance_set_property_checked(
     UIM_ComponentManager *manager, const uim_ComponentRegistry *registry,
     uim_ComponentInstanceId instance_id, uim_PropertyId property_id, uim_Value value)
@@ -292,6 +303,33 @@ uim_Result uim_component_instance_set_property_checked(
 
     if ((prop.flags & uim_PROPERTY_FLAG_READ_ONLY) != 0u) return uim_ERR_STATE;
     if (prop.value_type != uim_VALUE_NONE && prop.value_type != value.type) return uim_ERR_TYPE;
+
+    /* Numeric range / constraint consistency for min/max/step/precision/value.
+     * Reject min > max, non-positive step, negative precision, or a value
+     * outside [min, max]. */
+    if (property_id == uim_PROPERTY_MIN || property_id == uim_PROPERTY_MAX ||
+        property_id == uim_PROPERTY_STEP || property_id == uim_PROPERTY_VALUE) {
+        double cur_min = sibling_number(manager, instance_id, uim_PROPERTY_MIN, 0.0);
+        double cur_max = sibling_number(manager, instance_id, uim_PROPERTY_MAX, 100.0);
+        double cur_step = sibling_number(manager, instance_id, uim_PROPERTY_STEP, 1.0);
+        double proposed_min = cur_min;
+        double proposed_max = cur_max;
+        double proposed_step = cur_step;
+        double proposed_value = sibling_number(manager, instance_id, uim_PROPERTY_VALUE, 0.0);
+
+        if (property_id == uim_PROPERTY_MIN) proposed_min = value.as.real;
+        if (property_id == uim_PROPERTY_MAX) proposed_max = value.as.real;
+        if (property_id == uim_PROPERTY_STEP) proposed_step = value.as.real;
+        if (property_id == uim_PROPERTY_VALUE) proposed_value = value.as.real;
+
+        if (proposed_min > proposed_max) return uim_ERR_RANGE;
+        if (!(proposed_step > 0.0)) return uim_ERR_RANGE;
+        if (proposed_value < proposed_min || proposed_value > proposed_max)
+            return uim_ERR_RANGE;
+    }
+    if (property_id == uim_PROPERTY_PRECISION) {
+        if (value.type == uim_VALUE_INT64 && value.as.integer < 0) return uim_ERR_RANGE;
+    }
 
     return uim_component_instance_set_property(manager, instance_id, property_id, value);
 }
@@ -402,6 +440,46 @@ static const uim_ComponentPropertyDesc k_gamedpi_props[] = {
                uim_INPUT_SCALE_SENSITIVITY_MIN, uim_INPUT_SCALE_SENSITIVITY_MAX, 0.01)
 };
 
+/* Numeric field: an editable number with a label, range, step, decimal
+ * precision and an optional Action binding. The canonical current value is a
+ * double (uim_VALUE_FLOAT64); min/max/step/precision are checked by the
+ * registry-validated setter. */
+static const uim_ComponentPropertyDesc k_numeric_field_props[] = {
+    PROP_STR(uim_PROPERTY_TEXT, "label", "Label", "0.0", 0u,
+             uim_INSPECTOR_TEXT, 1024u),
+    PROP_FLOAT(uim_PROPERTY_VALUE, "value", "Value", 0.0, 0u,
+               uim_INSPECTOR_NUMBER, 0.0, 100.0, 0.1),
+    PROP_FLOAT(uim_PROPERTY_MIN, "min", "Min", 0.0, 0u,
+               uim_INSPECTOR_NUMBER, -1.0e9, 1.0e9, 1.0),
+    PROP_FLOAT(uim_PROPERTY_MAX, "max", "Max", 100.0, 0u,
+               uim_INSPECTOR_NUMBER, -1.0e9, 1.0e9, 1.0),
+    PROP_FLOAT(uim_PROPERTY_STEP, "step", "Step", 1.0, 0u,
+               uim_INSPECTOR_NUMBER, 1.0e-9, 1.0e9, 1.0),
+    PROP_INT(uim_PROPERTY_PRECISION, "precision", "Precision", 2, 0u,
+             uim_INSPECTOR_NUMBER, 0.0, 12.0, 1.0),
+    PROP_STR(uim_PROPERTY_ACTION_BINDING, "action_binding", "Action Binding", "",
+             0u, uim_INSPECTOR_TEXT, 256u)
+};
+
+/* Stepper: a +/- incrementing number with the same range/step/precision
+ * surface as the numeric field. */
+static const uim_ComponentPropertyDesc k_stepper_props[] = {
+    PROP_STR(uim_PROPERTY_TEXT, "label", "Label", "Stepper", 0u,
+             uim_INSPECTOR_TEXT, 1024u),
+    PROP_FLOAT(uim_PROPERTY_VALUE, "value", "Value", 0.0, 0u,
+               uim_INSPECTOR_NUMBER, 0.0, 100.0, 1.0),
+    PROP_FLOAT(uim_PROPERTY_MIN, "min", "Min", 0.0, 0u,
+               uim_INSPECTOR_NUMBER, -1.0e9, 1.0e9, 1.0),
+    PROP_FLOAT(uim_PROPERTY_MAX, "max", "Max", 100.0, 0u,
+               uim_INSPECTOR_NUMBER, -1.0e9, 1.0e9, 1.0),
+    PROP_FLOAT(uim_PROPERTY_STEP, "step", "Step", 1.0, 0u,
+               uim_INSPECTOR_NUMBER, 1.0e-9, 1.0e9, 1.0),
+    PROP_INT(uim_PROPERTY_PRECISION, "precision", "Precision", 0, 0u,
+             uim_INSPECTOR_NUMBER, 0.0, 12.0, 1.0),
+    PROP_STR(uim_PROPERTY_ACTION_BINDING, "action_binding", "Action Binding", "",
+             0u, uim_INSPECTOR_TEXT, 256u)
+};
+
 #define COMPONENT(id, key, name, category, flags, props) \
     { (uint32_t)sizeof(uim_ComponentTypeDesc), (id), 1u, (flags), (key), (name), (category), \
       (props), sizeof(props) / sizeof((props)[0]) }
@@ -434,7 +512,11 @@ static const uim_ComponentTypeDesc k_builtin_descs[] = {
     COMPONENT(uim_COMPONENT_RULE, "builtin.rule", "Rule", "Behavior",
               uim_COMPONENT_FLAG_SINGLETON_PER_NODE, k_rule_props),
     COMPONENT(uim_COMPONENT_GAME_DPI, "builtin.game_dpi", "Game DPI", "Input",
-              uim_COMPONENT_FLAG_SINGLETON_PER_NODE, k_gamedpi_props)
+              uim_COMPONENT_FLAG_SINGLETON_PER_NODE, k_gamedpi_props),
+    COMPONENT(uim_COMPONENT_NUMERIC_FIELD, "builtin.numeric_field", "Numeric Field", "Input",
+              uim_COMPONENT_FLAG_VISUAL | uim_COMPONENT_FLAG_INTERACTIVE, k_numeric_field_props),
+    COMPONENT(uim_COMPONENT_STEPPER, "builtin.stepper", "Stepper", "Input",
+              uim_COMPONENT_FLAG_VISUAL | uim_COMPONENT_FLAG_INTERACTIVE, k_stepper_props)
 };
 
 uim_Result uim_component_registry_register_builtins(uim_ComponentRegistry *registry) {
@@ -452,8 +534,20 @@ uim_Result uim_component_registry_register_builtins(uim_ComponentRegistry *regis
     return uim_OK;
 }
 
+/* Test-only descriptor override: a single slot installed by unit tests to
+ * exercise paths that need a read-only (or otherwise custom) descriptor. The
+ * pointer is borrowed; the test descriptor must outlive the session. */
+static const uim_ComponentTypeDesc *g_test_descriptor = NULL;
+
+uim_Result uim_component_registry_set_test_descriptor(const uim_ComponentTypeDesc *desc) {
+    g_test_descriptor = desc;
+    return uim_OK;
+}
+
 const uim_ComponentTypeDesc *uim_component_registry_builtin_desc(uim_ComponentTypeId type_id) {
     size_t i;
+    if (g_test_descriptor != NULL && g_test_descriptor->type_id == type_id)
+        return g_test_descriptor;
     for (i = 0; i < sizeof(k_builtin_descs) / sizeof(k_builtin_descs[0]); ++i) {
         if (k_builtin_descs[i].type_id == type_id) return &k_builtin_descs[i];
     }

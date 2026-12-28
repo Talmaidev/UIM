@@ -1,12 +1,34 @@
 #include "uim_component_manager.h"
 #include "uim_document_internal.h"
+#include "uim_test_hooks.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static bool grow(void **p,size_t *cap,size_t need,size_t elem){size_t n;void*q;if(need<=*cap)return true;n=*cap?*cap:8;while(n<need){if(n>SIZE_MAX/2)return false;n*=2;}if(elem&&n>SIZE_MAX/elem)return false;q=realloc(*p,n*elem);if(!q)return false;*p=q;*cap=n;return true;}
-static char *dup_n(const char*s,size_t n){char*p;if(!s&&n)return NULL;p=(char*)malloc(n+1);if(!p)return NULL;if(n)memcpy(p,s,n);p[n]=0;return p;}
+static int g_test_alloc_fail_after = -1;
+static int g_test_alloc_count = 0;
+void uim_test_alloc_fail_after(int fail_after) { g_test_alloc_fail_after = fail_after; g_test_alloc_count = 0; }
+void *uim_test_xmalloc(size_t n) {
+    if (g_test_alloc_fail_after >= 0 && g_test_alloc_count++ >= g_test_alloc_fail_after) return NULL;
+    return malloc(n);
+}
+void *uim_test_xrealloc(void *p, size_t n) {
+    if (g_test_alloc_fail_after >= 0 && g_test_alloc_count++ >= g_test_alloc_fail_after) return NULL;
+    return realloc(p, n);
+}
+/* Zero-initialised hooked allocation used by transactional snapshot/restore so
+ * the failure injection covers every one of their allocation points. */
+static void *test_xcalloc(size_t count, size_t size) {
+    void *p;
+    if (count != 0u && size > SIZE_MAX / count) return NULL;
+    p = uim_test_xmalloc(count * size);
+    if (p != NULL) memset(p, 0, count * size);
+    return p;
+}
+
+static bool grow(void **p,size_t *cap,size_t need,size_t elem){size_t n;void*q;if(need<=*cap)return true;n=*cap?*cap:8;while(n<need){if(n>SIZE_MAX/2)return false;n*=2;}if(elem&&n>SIZE_MAX/elem)return false;q=uim_test_xrealloc(*p,n*elem);if(!q)return false;*p=q;*cap=n;return true;}
+static char *dup_n(const char*s,size_t n){char*p;if(!s&&n)return NULL;p=(char*)uim_test_xmalloc(n+1);if(!p)return NULL;if(n)memcpy(p,s,n);p[n]=0;return p;}
 static bool value_valid(uim_Value v){if(v.type<uim_VALUE_NONE||v.type>uim_VALUE_STRING)return false;if(v.type==uim_VALUE_FLOAT64&&!isfinite(v.as.real))return false;if(v.type==uim_VALUE_STRING&&(!v.as.string.data&&v.as.string.size))return false;return true;}
 static uim_Result value_copy(uim_Value *dst,uim_Value src){if(!dst||!value_valid(src))return uim_ERR_ARGUMENT;memset(dst,0,sizeof(*dst));if(src.type==uim_VALUE_STRING){char*p=dup_n(src.as.string.data,src.as.string.size);if(!p)return uim_ERR_NOMEM;*dst=src;dst->as.string.data=p;}else *dst=src;return uim_OK;}
 static void value_free(uim_Value*v){if(!v)return;if(v->type==uim_VALUE_STRING)free((void*)v->as.string.data);memset(v,0,sizeof(*v));}
@@ -31,7 +53,7 @@ static void layout_nodes_free(uim_LayoutNode*n,size_t count){size_t i;if(!n)retu
 static void layout_free(Layout*l){free(l->name);layout_nodes_free(l->nodes,l->count);memset(l,0,sizeof(*l));}
 static void preset_free(Preset*p){size_t i;free(p->name);for(i=0;i<p->count;i++)value_free(&p->entries[i].value);free(p->entries);memset(p,0,sizeof(*p));}
 uim_Result uim_component_manager_create(const UIM_ComponentManagerConfig*c,UIM_ComponentManager**out){UIM_ComponentManager*r;if(!out)return uim_ERR_ARGUMENT;*out=NULL;r=(UIM_ComponentManager*)calloc(1,sizeof(*r));if(!r)return uim_ERR_NOMEM;r->next_page=r->next_node=r->next_binding=r->next_serial=r->next_event=r->next_component_instance=1;if(c){if(c->initial_page_capacity&&!grow((void**)&r->pages,&r->page_cap,c->initial_page_capacity,sizeof(Page)))goto oom;if(c->initial_node_capacity&&!grow((void**)&r->nodes,&r->node_cap,c->initial_node_capacity,sizeof(Node)))goto oom;}*out=r;return uim_OK;oom:uim_component_manager_destroy(r);return uim_ERR_NOMEM;}
-void uim_component_manager_destroy(UIM_ComponentManager*r){size_t i;if(!r)return;for(i=0;i<r->page_count;i++)free(r->pages[i].key);for(i=0;i<r->node_count;i++){free(r->nodes[i].stable_key);free(r->nodes[i].config);}for(i=0;i<r->prop_count;i++){free(r->props[i].stable_key);value_free(&r->props[i].value);}for(i=0;i<r->setting_count;i++){value_free(&r->settings[i].initial);value_free(&r->settings[i].committed);value_free(&r->settings[i].pending);value_free(&r->settings[i].snapshot);}for(i=0;i<r->layout_count;i++)layout_free(&r->layouts[i]);for(i=0;i<r->preset_count;i++)preset_free(&r->presets[i]);for(i=0;i<r->event_count;i++)if(r->events[i].value.type==uim_VALUE_STRING)value_free(&r->events[i].value);for(i=0;i<r->component_instance_count;i++){size_t j;for(j=0;j<r->component_instances[i].property_count;j++)value_free(&r->component_instances[i].properties[j].value);free(r->component_instances[i].properties);}free(r->component_instances);free(r->pages);free(r->nodes);free(r->props);free(r->bindings);free(r->settings);free(r->layouts);free(r->presets);free(r->events);free(r);}
+void uim_component_manager_destroy(UIM_ComponentManager*r){size_t i;if(!r)return;for(i=0;i<r->page_count;i++)free(r->pages[i].key);for(i=0;i<r->node_count;i++){free(r->nodes[i].stable_key);free(r->nodes[i].style_token);free(r->nodes[i].action_binding);free(r->nodes[i].config);}for(i=0;i<r->prop_count;i++){free(r->props[i].stable_key);value_free(&r->props[i].value);}for(i=0;i<r->setting_count;i++){value_free(&r->settings[i].initial);value_free(&r->settings[i].committed);value_free(&r->settings[i].pending);value_free(&r->settings[i].snapshot);}for(i=0;i<r->layout_count;i++)layout_free(&r->layouts[i]);for(i=0;i<r->preset_count;i++)preset_free(&r->presets[i]);for(i=0;i<r->event_count;i++)if(r->events[i].value.type==uim_VALUE_STRING)value_free(&r->events[i].value);for(i=0;i<r->component_instance_count;i++){size_t j;for(j=0;j<r->component_instances[i].property_count;j++)value_free(&r->component_instances[i].properties[j].value);free(r->component_instances[i].properties);}free(r->component_instances);free(r->pages);free(r->nodes);free(r->props);free(r->bindings);free(r->settings);free(r->layouts);free(r->presets);free(r->events);free(r);}
 uim_Result uim_property_register_named(UIM_ComponentManager*r,uim_PropertyId id,const char*stable_key,uim_Value v){Property*p;Setting*s;uim_Value a={0},b={0},c={0},d={0};char fallback[32];char*key=NULL;if(!r||!id||!value_valid(v)||v.type==uim_VALUE_NONE)return uim_ERR_ARGUMENT;if(prop_find(r,id))return uim_ERR_EXISTS;if(!stable_key||!stable_key[0]){(void)snprintf(fallback,sizeof(fallback),"id:%u",(unsigned)id);stable_key=fallback;}{size_t q;for(q=0;q<r->prop_count;q++)if(strcmp(r->props[q].stable_key,stable_key)==0)return uim_ERR_EXISTS;}key=dup_n(stable_key,strlen(stable_key));if(!key)return uim_ERR_NOMEM;if(value_copy(&a,v)!=uim_OK||value_copy(&b,v)!=uim_OK||value_copy(&c,v)!=uim_OK||value_copy(&d,v)!=uim_OK){free(key);value_free(&a);value_free(&b);value_free(&c);value_free(&d);return uim_ERR_NOMEM;}if(!grow((void**)&r->props,&r->prop_cap,r->prop_count+1,sizeof(Property))||!grow((void**)&r->settings,&r->setting_cap,r->setting_count+1,sizeof(Setting))){free(key);value_free(&a);value_free(&b);value_free(&c);value_free(&d);return uim_ERR_NOMEM;}p=&r->props[r->prop_count++];p->id=id;p->stable_key=key;p->value=a;s=&r->settings[r->setting_count++];memset(s,0,sizeof(*s));s->id=id;s->initial=b;s->committed=c;s->pending=d;return uim_OK;}
 uim_Result uim_property_register(UIM_ComponentManager*r,uim_PropertyId id,uim_Value v){return uim_property_register_named(r,id,NULL,v);}
 uim_Result uim_property_get_stable_key(const UIM_ComponentManager*r,uim_PropertyId id,const char**out){size_t i;if(!r||!id||!out)return uim_ERR_ARGUMENT;for(i=0;i<r->prop_count;i++)if(r->props[i].id==id){*out=r->props[i].stable_key;return uim_OK;}return uim_ERR_NOT_FOUND;}
@@ -327,6 +349,30 @@ uim_Result uim_component_instance_get_property(const UIM_ComponentManager *manag
     return uim_ERR_NOT_FOUND;
 }
 
+uim_Result uim_component_instance_clear_property(UIM_ComponentManager *manager,
+                                                uim_ComponentInstanceId instance_id,
+                                                uim_PropertyId property_id)
+{
+    size_t i, j;
+    ComponentInstance *entry = NULL;
+    if (!manager || !instance_id || !property_id) return uim_ERR_ARGUMENT;
+    for (i = 0; i < manager->component_instance_count; ++i)
+        if (manager->component_instances[i].info.instance_id == instance_id) {
+            entry = &manager->component_instances[i]; break;
+        }
+    if (!entry) return uim_ERR_NOT_FOUND;
+    for (j = 0; j < entry->property_count; ++j) {
+        if (entry->properties[j].property_id == property_id) {
+            value_free(&entry->properties[j].value);
+            entry->property_count--;
+            for (i = j; i < entry->property_count; ++i)
+                entry->properties[i] = entry->properties[i + 1u];
+            return uim_OK;
+        }
+    }
+    return uim_ERR_NOT_FOUND;
+}
+
 uim_Result uim_component_instance_property_count(const UIM_ComponentManager *manager,
                                                  uim_ComponentInstanceId instance_id,
                                                  size_t *out_count)
@@ -359,4 +405,242 @@ uim_Result uim_component_instance_property_get_at(const UIM_ComponentManager *ma
         return uim_OK;
     }
     return uim_ERR_NOT_FOUND;
+}
+
+/* ---------- Transactional snapshot / restore (edit batch rollback) ---------- */
+
+static void snap_free_node(Node *n) {
+    free(n->stable_key); free(n->style_token); free(n->action_binding); free(n->config);
+    memset(n, 0, sizeof(*n));
+}
+
+/* Deep-copy one node. On any allocation failure every field already allocated
+ * is released and dst is left fully zeroed, so a later cleanup of a partially
+ * filled snapshot array never dereferences garbage. */
+static bool snap_copy_node(Node *dst, const Node *src) {
+    size_t cfg_size = src->d.component_config_size;
+    memset(dst, 0, sizeof(*dst));
+    dst->id = src->id; dst->d = src->d; dst->binding = src->binding;
+    if (src->stable_key != NULL) {
+        dst->stable_key = dup_n(src->stable_key, strlen(src->stable_key));
+        if (dst->stable_key == NULL) goto fail;
+    }
+    if (src->style_token != NULL) {
+        dst->style_token = dup_n(src->style_token, strlen(src->style_token));
+        if (dst->style_token == NULL) goto fail;
+    }
+    if (src->action_binding != NULL) {
+        dst->action_binding = dup_n(src->action_binding, strlen(src->action_binding));
+        if (dst->action_binding == NULL) goto fail;
+    }
+    if (src->config != NULL && cfg_size != 0u) {
+        dst->config = uim_test_xmalloc(cfg_size);
+        if (dst->config == NULL) goto fail;
+        memcpy(dst->config, src->config, cfg_size);
+    }
+    return true;
+fail:
+    snap_free_node(dst);
+    return false;
+}
+
+static void snap_free_instance(ComponentInstance *c) {
+    size_t j;
+    for (j = 0u; j < c->property_count; ++j) value_free(&c->properties[j].value);
+    free(c->properties);
+    memset(c, 0, sizeof(*c));
+}
+
+/* Deep-copy one component instance. property_count counts only the entries
+ * actually filled in, so cleanup after a mid-copy failure touches only valid
+ * values. */
+static bool snap_copy_instance(ComponentInstance *dst, const ComponentInstance *src) {
+    size_t j;
+    memset(dst, 0, sizeof(*dst));
+    dst->info = src->info;
+    if (src->property_count != 0u) {
+        dst->properties = (ComponentProperty *)test_xcalloc(src->property_count,
+                                                            sizeof(ComponentProperty));
+        if (dst->properties == NULL) return false;
+        dst->property_cap = src->property_count;
+        for (j = 0u; j < src->property_count; ++j) {
+            dst->properties[j].property_id = src->properties[j].property_id;
+            if (value_copy(&dst->properties[j].value, src->properties[j].value) != uim_OK) {
+                snap_free_instance(dst);
+                return false;
+            }
+            dst->property_count = j + 1u;
+        }
+    }
+    return true;
+}
+
+uim_Result uim_manager_snapshot(UIM_ComponentManager *mgr, UIM_ManagerSnapshot **out) {
+    UIM_ManagerSnapshot *s;
+    size_t i;
+    if (!mgr || !out) return uim_ERR_ARGUMENT;
+    *out = NULL;
+    s = (UIM_ManagerSnapshot *)test_xcalloc(1u, sizeof(*s));
+    if (!s) return uim_ERR_NOMEM;
+    s->page_count = mgr->page_count;
+    s->node_count = mgr->node_count;
+    s->inst_count = mgr->component_instance_count;
+    s->next_page = mgr->next_page;
+    s->next_node = mgr->next_node;
+    s->next_component_instance = mgr->next_component_instance;
+
+    if (s->page_count != 0u) {
+        s->pages = (Page *)test_xcalloc(s->page_count, sizeof(Page));
+        if (!s->pages) goto oom;
+        for (i = 0u; i < s->page_count; ++i) {
+            s->pages[i].id = mgr->pages[i].id;
+            if (mgr->pages[i].key != NULL) {
+                s->pages[i].key = dup_n(mgr->pages[i].key, strlen(mgr->pages[i].key));
+                if (s->pages[i].key == NULL) goto oom;
+            }
+            s->pages_filled = i + 1u;
+        }
+    }
+    if (s->node_count != 0u) {
+        s->nodes = (Node *)test_xcalloc(s->node_count, sizeof(Node));
+        if (!s->nodes) goto oom;
+        for (i = 0u; i < s->node_count; ++i) {
+            if (!snap_copy_node(&s->nodes[i], &mgr->nodes[i])) goto oom;
+            s->nodes_filled = i + 1u;
+        }
+    }
+    if (s->inst_count != 0u) {
+        s->instances = (ComponentInstance *)test_xcalloc(s->inst_count, sizeof(ComponentInstance));
+        if (!s->instances) goto oom;
+        for (i = 0u; i < s->inst_count; ++i) {
+            if (!snap_copy_instance(&s->instances[i], &mgr->component_instances[i])) goto oom;
+            s->inst_filled = i + 1u;
+        }
+    }
+    *out = s;
+    return uim_OK;
+oom:
+    uim_manager_snapshot_free(s);
+    return uim_ERR_NOMEM;
+}
+
+uim_Result uim_manager_restore(UIM_ComponentManager *mgr, const UIM_ManagerSnapshot *snap) {
+    Page *pages = NULL;
+    Node *nodes = NULL;
+    ComponentInstance *instances = NULL;
+    size_t pc = 0u, nc = 0u, ic = 0u;
+    uim_Result rc = uim_OK;
+    size_t i;
+    if (!mgr || !snap) return uim_ERR_ARGUMENT;
+
+    /* Build the replacement collections in temporary storage. The old
+     * collections stay intact until the entire build succeeds, so any allocation
+     * or copy failure leaves the original manager whole and returns an error.
+     * pc/nc/ic count the entries actually filled so the error path frees only
+     * constructed entries. */
+    if (snap->page_count != 0u) {
+        pages = (Page *)test_xcalloc(snap->page_count, sizeof(Page));
+        if (pages == NULL) { rc = uim_ERR_NOMEM; goto done; }
+        for (i = 0u; i < snap->page_count; ++i) {
+            pages[i].id = snap->pages[i].id;
+            if (snap->pages[i].key != NULL) {
+                pages[i].key = dup_n(snap->pages[i].key, strlen(snap->pages[i].key));
+                if (pages[i].key == NULL) { rc = uim_ERR_NOMEM; goto done; }
+            }
+            pc = i + 1u;
+        }
+    }
+    if (snap->node_count != 0u) {
+        nodes = (Node *)test_xcalloc(snap->node_count, sizeof(Node));
+        if (nodes == NULL) { rc = uim_ERR_NOMEM; goto done; }
+        for (i = 0u; i < snap->node_count; ++i) {
+            if (!snap_copy_node(&nodes[i], &snap->nodes[i])) { rc = uim_ERR_NOMEM; goto done; }
+            nc = i + 1u;
+        }
+    }
+    if (snap->inst_count != 0u) {
+        instances = (ComponentInstance *)test_xcalloc(snap->inst_count, sizeof(ComponentInstance));
+        if (instances == NULL) { rc = uim_ERR_NOMEM; goto done; }
+        for (i = 0u; i < snap->inst_count; ++i) {
+            if (!snap_copy_instance(&instances[i], &snap->instances[i])) {
+                rc = uim_ERR_NOMEM; goto done;
+            }
+            ic = i + 1u;
+        }
+    }
+
+    /* Build succeeded: release the old collections and install the temp ones. */
+    for (i = 0u; i < mgr->page_count; ++i) free(mgr->pages[i].key);
+    free(mgr->pages);
+    for (i = 0u; i < mgr->node_count; ++i) snap_free_node(&mgr->nodes[i]);
+    free(mgr->nodes);
+    for (i = 0u; i < mgr->component_instance_count; ++i)
+        snap_free_instance(&mgr->component_instances[i]);
+    free(mgr->component_instances);
+
+    mgr->pages = pages; mgr->nodes = nodes; mgr->component_instances = instances;
+    mgr->page_count = mgr->page_cap = pc;
+    mgr->node_count = mgr->node_cap = nc;
+    mgr->component_instance_count = mgr->component_instance_cap = ic;
+    mgr->next_page = snap->next_page;
+    mgr->next_node = snap->next_node;
+    mgr->next_component_instance = snap->next_component_instance;
+    return uim_OK;
+
+done:
+    for (i = 0u; i < pc; ++i) free(pages[i].key);
+    free(pages);
+    for (i = 0u; i < nc; ++i) snap_free_node(&nodes[i]);
+    free(nodes);
+    for (i = 0u; i < ic; ++i) snap_free_instance(&instances[i]);
+    free(instances);
+    return rc;
+}
+
+uim_Result uim_manager_restore_take(UIM_ComponentManager *mgr, UIM_ManagerSnapshot **io_snap) {
+    UIM_ManagerSnapshot *s;
+    size_t i;
+    if (mgr == NULL || io_snap == NULL || *io_snap == NULL) return uim_ERR_ARGUMENT;
+    s = *io_snap;
+    /* Release the manager's current collections (no allocation). */
+    for (i = 0u; i < mgr->page_count; ++i) free(mgr->pages[i].key);
+    free(mgr->pages);
+    for (i = 0u; i < mgr->node_count; ++i) snap_free_node(&mgr->nodes[i]);
+    free(mgr->nodes);
+    for (i = 0u; i < mgr->component_instance_count; ++i)
+        snap_free_instance(&mgr->component_instances[i]);
+    free(mgr->component_instances);
+    /* Take ownership of the snapshot arrays directly. Nothing is allocated
+     * here, so this cannot fail. */
+    mgr->pages = s->pages;
+    mgr->page_count = mgr->page_cap = s->page_count;
+    mgr->nodes = s->nodes;
+    mgr->node_count = mgr->node_cap = s->node_count;
+    mgr->component_instances = s->instances;
+    mgr->component_instance_count = mgr->component_instance_cap = s->inst_count;
+    mgr->next_page = s->next_page;
+    mgr->next_node = s->next_node;
+    mgr->next_component_instance = s->next_component_instance;
+    /* Consume the snapshot shell (its arrays now belong to the manager). */
+    free(s);
+    *io_snap = NULL;
+    return uim_OK;
+}
+
+void uim_manager_snapshot_free(UIM_ManagerSnapshot *snap) {
+    size_t i;
+    if (!snap) return;
+    if (snap->pages != NULL) {
+        for (i = 0u; i < snap->pages_filled; ++i) free(snap->pages[i].key);
+        free(snap->pages);
+    }
+    if (snap->nodes != NULL) {
+        for (i = 0u; i < snap->nodes_filled; ++i) snap_free_node(&snap->nodes[i]);
+        free(snap->nodes);
+    }
+    if (snap->instances != NULL) {
+        for (i = 0u; i < snap->inst_filled; ++i) snap_free_instance(&snap->instances[i]);
+        free(snap->instances);
+    }
+    free(snap);
 }

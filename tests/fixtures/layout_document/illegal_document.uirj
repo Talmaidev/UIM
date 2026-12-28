@@ -1,0 +1,17 @@
+UIRJ 3
+name "illegal"
+entry "settings"
+layout begin
+layout schema 1
+layout revision 0
+layout document_id "illegal-doc"
+layout page "settings"
+lnode "dup.one" "settings" "" "slider" "" visible 1 z 0 child 0 action "" rect 0 0 100 20 anchors 0 0 0 1 1 0 0 0 0 meta ""
+lnode "dup.one" "settings" "" "slider" "" visible 1 z 0 child 0 action "" rect 0 0 100 20 anchors 0 0 0 1 1 0 0 0 0 meta ""
+lnode "orphan.child" "settings" "missing.parent" "slider" "" visible 1 z 0 child 0 action "" rect 0 0 100 20 anchors 0 0 0 1 1 0 0 0 0 meta ""
+lnode "wrong.page" "other.page" "" "slider" "" visible 1 z 0 child 0 action "" rect 0 0 100 20 anchors 0 0 0 1 1 0 0 0 0 meta ""
+lnode "cycle.a" "settings" "cycle.b" "slider" "" visible 1 z 0 child 0 action "" rect 0 0 100 20 anchors 0 0 0 1 1 0 0 0 0 meta ""
+lnode "cycle.b" "settings" "cycle.a" "slider" "" visible 1 z 0 child 0 action "" rect 0 0 100 20 anchors 0 0 0 1 1 0 0 0 0 meta ""
+lnode "bad.range" "settings" "" "slider" "" visible 1 z 0 child 0 action "" rect 0 0 100 20 anchors 0 0 0 1 1 0 0 0 0 meta "min=2;max=1"
+lnode "bad.step" "settings" "" "slider" "" visible 1 z 0 child 0 action "" rect 0 0 100 20 anchors 0 0 0 1 1 0 0 0 0 meta "step=0"
+layout end

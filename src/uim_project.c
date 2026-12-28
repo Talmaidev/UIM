@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #if defined(_WIN32)
 #  include <windows.h>
@@ -68,6 +69,8 @@ typedef struct LoadNode {
     bool has_binding;
     uim_BindingDesc binding;
     uim_NodeId node_id;
+    char *style_token;
+    char *action_binding;
 } LoadNode;
 
 typedef struct LoadPage {
@@ -752,7 +755,11 @@ static bool write_text_node(ProjectWriter *w, const UIM_ComponentManager *manage
                       info.visible ? 1u : 0u, info.enabled ? 1u : 0u,
                       (int)info.z_order, (unsigned)info.action_id, (unsigned)info.child_order) ||
         !text_append_hex(w, info.component_config, (uint32_t)info.component_config_size) ||
-        !text_appendf(w, " %u\n", (unsigned)instances)) {
+        !text_appendf(w, " %u ", (unsigned)instances) ||
+        !text_append_quoted(w, info.style_token) ||
+        !text_append(w, " ", 1u) ||
+        !text_append_quoted(w, info.action_binding) ||
+        !text_append(w, "\n", 1u)) {
         return false;
     }
     for (i = 0; i < instances; ++i) {
@@ -870,6 +877,113 @@ uim_Result uir_project_serialize(const UIM_ComponentManager *manager,
     return uim_OK;
 }
 
+/* Write the already-encoded bytes through the write-time transaction:
+ * temp file -> backup (.bak) -> atomic replace -> migration journal.
+ * 临时文件 → .bak 备份 → 原子替换 → 迁移日志。 */
+static bool write_with_backup_journal(const char *path, const unsigned char *data, size_t size,
+                                     const uim_LayoutDocument *layout_doc) {
+    char tmp[UIR_PROJECT_PATH_CAP + 8u];
+    char bak[UIR_PROJECT_PATH_CAP + 8u];
+    char journal[UIR_PROJECT_PATH_CAP + 12u];
+    FILE *f;
+    bool ok = true;
+    int n;
+
+    n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (n <= 0 || (size_t)n >= sizeof(tmp)) return false;
+    f = fopen(tmp, "wb");
+    if (!f) return false;
+    if (size && fwrite(data, 1u, size, f) != size) ok = false;
+    if (fflush(f) != 0) ok = false;
+    if (fclose(f) != 0) ok = false;
+    if (!ok) { remove(tmp); return false; }
+
+    n = snprintf(bak, sizeof(bak), "%s.bak", path);
+    if (n <= 0 || (size_t)n >= sizeof(bak)) { remove(tmp); return false; }
+    if (file_exists(path) && !copy_file(path, bak)) { remove(tmp); return false; }
+
+#if defined(_WIN32)
+    ok = MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    ok = rename(tmp, path) == 0;
+#endif
+    if (!ok) { remove(tmp); return false; }
+
+    n = snprintf(journal, sizeof(journal), "%s.journal", path);
+    if (n > 0 && (size_t)n < sizeof(journal) && layout_doc) {
+        f = fopen(journal, "a");
+        if (f) {
+            fprintf(f, "journal schema %u revision %llu document \"%s\" epoch %lld\n",
+                    (unsigned)UIM_LAYOUT_SCHEMA_VERSION,
+                    (unsigned long long)uim_layout_document_layout_revision(layout_doc),
+                    uim_layout_document_document_id(layout_doc),
+                    (long long)time(NULL));
+            fclose(f);
+        }
+    }
+    return true;
+}
+
+uim_Result uir_project_serialize_ex(const UIM_ComponentManager *manager,
+                                    const uim_PageId *pages,
+                                    size_t page_count,
+                                    const char *project_name,
+                                    const uim_LayoutDocument *layout_doc,
+                                    unsigned char **out_data,
+                                    size_t *out_size) {
+    unsigned char *body = NULL;
+    unsigned char *section = NULL;
+    size_t body_size = 0u;
+    size_t section_size = 0u;
+    ProjectWriter w;
+    size_t i;
+    uim_Result r;
+
+    if (!out_data || !out_size) return uim_ERR_ARGUMENT;
+    *out_data = NULL;
+    *out_size = 0u;
+    memset(&w, 0, sizeof(w));
+
+    r = uir_project_serialize(manager, pages, page_count, project_name, &body, &body_size);
+    if (r != uim_OK) return r;
+    if (!put_bytes(&w, body, body_size)) {
+        free(body);
+        free(section);
+        free(w.data);
+        return uim_ERR_NOMEM;
+    }
+    free(body);
+
+    /* Retained unknown body lines ride verbatim after the known body.
+     * 保留的节外未知行跟在已知主体之后原样写出。 */
+    for (i = 0u; layout_doc && i < uim_layout_document_retained_body_count(layout_doc); ++i) {
+        const char *line = uim_layout_document_retained_body(layout_doc, i);
+        if (!line) continue;
+        if (!put_bytes(&w, line, strlen(line)) || !put_bytes(&w, "\n", 1u)) {
+            free(section);
+            free(w.data);
+            return uim_ERR_NOMEM;
+        }
+    }
+
+    if (layout_doc) {
+        if (uim_layout_document_encode_section(layout_doc, &section, &section_size) != uim_OK) {
+            free(section);
+            free(w.data);
+            return uim_ERR_STATE;
+        }
+        if (section_size && !put_bytes(&w, section, section_size)) {
+            free(section);
+            free(w.data);
+            return uim_ERR_NOMEM;
+        }
+        free(section);
+    }
+    *out_data = w.data;
+    *out_size = w.size;
+    return uim_OK;
+}
+
 uim_Result uir_project_save(const UIM_ComponentManager *manager,
                             const uim_PageId *pages,
                             size_t page_count,
@@ -881,13 +995,115 @@ uim_Result uir_project_save(const UIM_ComponentManager *manager,
     if (!manager || !pages || page_count == 0u || page_count > UIR_PROJECT_PAGE_LIMIT ||
         !path || !path[0]) return uim_ERR_ARGUMENT;
     project_name_from_path(path, name, sizeof(name));
-    result = uir_project_serialize(manager, pages, page_count, name, &data, &size);
+    result = uir_project_serialize_ex(manager, pages, page_count, name, NULL, &data, &size);
     if (result != uim_OK) return result;
     if (!write_atomic(path, data, size)) {
         free(data);
         return uim_ERR_STATE;
     }
     free(data);
+    return uim_OK;
+}
+
+uim_Result uir_project_save_ex(const UIM_ComponentManager *manager,
+                               const uim_PageId *pages,
+                               size_t page_count,
+                               const char *path,
+                               const uim_LayoutDocument *layout_doc,
+                               const uim_LayoutCallbacks *callbacks,
+                               uim_LayoutDiag *diags, size_t diag_cap,
+                               size_t *out_diag_count, uim_LayoutReport *report) {
+    char name[UIR_PROJECT_NAME_CAP];
+    unsigned char *data = NULL;
+    size_t size = 0u;
+    uim_LayoutReport local_report;
+    size_t local_count = 0u;
+    uim_Result result;
+
+    if (!manager || !pages || page_count == 0u || page_count > UIR_PROJECT_PAGE_LIMIT ||
+        !path || !path[0]) return uim_ERR_ARGUMENT;
+
+    /* Validate the layout before the file is touched. A FAILED document is not
+     * written back. 先校验布局；FAILED 不覆盖原文件。 */
+    if (layout_doc) {
+        if (uim_layout_document_validate(layout_doc, callbacks, diags, diag_cap,
+                out_diag_count ? out_diag_count : &local_count,
+                report ? report : &local_report) != uim_OK)
+            return uim_ERR_STATE;
+        if ((report ? report : &local_report)->status == UIM_LAYOUT_FAILED)
+            return uim_ERR_STATE;
+    }
+
+    project_name_from_path(path, name, sizeof(name));
+    result = uir_project_serialize_ex(manager, pages, page_count, name, layout_doc, &data, &size);
+    if (result != uim_OK) return result;
+    if (!write_with_backup_journal(path, data, size, layout_doc)) {
+        free(data);
+        return uim_ERR_STATE;
+    }
+    free(data);
+    return uim_OK;
+}
+
+uim_Result uir_project_save_container_ex(const UIM_ComponentManager *manager,
+                                          const uim_PageId *pages,
+                                          size_t page_count,
+                                          const char *path,
+                                          const uim_LayoutDocument *layout_doc,
+                                          const unsigned char *scene_bytes,
+                                          size_t scene_size,
+                                          const uim_LayoutCallbacks *callbacks,
+                                          uim_LayoutDiag *diags, size_t diag_cap,
+                                          size_t *out_diag_count, uim_LayoutReport *report) {
+    char name[UIR_PROJECT_NAME_CAP];
+    unsigned char *project = NULL;
+    size_t project_size = 0u;
+    ProjectWriter w;
+    char header[128];
+    int n;
+    uim_LayoutReport local_report;
+    size_t local_count = 0u;
+    uim_Result result;
+
+    if (!manager || !pages || page_count == 0u || page_count > UIR_PROJECT_PAGE_LIMIT ||
+        !path || !path[0] || (scene_size != 0u && !scene_bytes))
+        return uim_ERR_ARGUMENT;
+
+    /* Validate the layout before the file is touched. A FAILED document is not
+     * written back. 先校验布局；FAILED 不覆盖原文件。 */
+    if (layout_doc) {
+        if (uim_layout_document_validate(layout_doc, callbacks, diags, diag_cap,
+                out_diag_count ? out_diag_count : &local_count,
+                report ? report : &local_report) != uim_OK)
+            return uim_ERR_STATE;
+        if ((report ? report : &local_report)->status == UIM_LAYOUT_FAILED)
+            return uim_ERR_STATE;
+    }
+
+    project_name_from_path(path, name, sizeof(name));
+    result = uir_project_serialize_ex(manager, pages, page_count, name, layout_doc,
+                                      &project, &project_size);
+    if (result != uim_OK) return result;
+    if (project_size == 0u) { free(project); return uim_ERR_STATE; }
+
+    memset(&w, 0, sizeof(w));
+    n = snprintf(header, sizeof(header), "ZCSRPROJ 1\nproject %zu\nscene %zu\n",
+                 project_size, scene_size);
+    if (n <= 0 || (size_t)n >= sizeof(header)) { free(project); return uim_ERR_STATE; }
+    if (!put_bytes(&w, header, (size_t)n) ||
+        !put_bytes(&w, project, project_size) ||
+        (scene_size != 0u && !put_bytes(&w, scene_bytes, scene_size))) {
+        free(project);
+        free(w.data);
+        return uim_ERR_NOMEM;
+    }
+    free(project);
+
+    if (!write_with_backup_journal(path, w.data, w.size, layout_doc)) {
+        free(w.data);
+        return uim_ERR_STATE;
+    }
+    free(w.data);
     return uim_OK;
 }
 
@@ -903,6 +1119,8 @@ static void free_load_pages(LoadPage *pages, size_t page_count) {
                 uint32_t k;
                 free(node->key);
                 free(node->parent);
+                free(node->style_token);
+                free(node->action_binding);
                 if (node->config_owned) free((void *)node->config);
                 if (node->components) {
                     for (k = 0; k < node->component_count; ++k) {
@@ -954,6 +1172,8 @@ static uim_Result apply_page(UIM_ComponentManager *manager, LoadPage *page, bool
         desc.child_order = node->child_order;
         desc.component_config = node->config;
         desc.component_config_size = node->config_size;
+        desc.style_token = node->style_token;
+        desc.action_binding = node->action_binding;
         if (uim_node_create(manager, &desc, &node->node_id) != uim_OK) return uim_ERR_STATE;
     }
     for (i = 0; i < page->node_count; ++i) {
@@ -1001,6 +1221,7 @@ static uim_Result apply_page(UIM_ComponentManager *manager, LoadPage *page, bool
             binding.node_id = node->node_id;
             if (uim_binding_restore(manager, &binding, &binding_id) != uim_OK ||
                 binding_id == 0u) return uim_ERR_STATE;
+            (void)uim_node_set_binding(manager, node->node_id, binding_id);
         }
     }
     for (i = 0; i < page->node_count; ++i) {
@@ -1220,6 +1441,7 @@ static uim_Result text_project_load(const unsigned char *bytes, size_t size,
     char *line;
     char *cursor;
     int line_number = 0;
+    bool layout_section = false;
 
     if (!bytes || size < 8u || memcmp(bytes, "UIRJ ", 5u) != 0 ||
         !out_manager || !out_page || !out_root || !out_name || name_cap == 0u)
@@ -1340,7 +1562,8 @@ static uim_Result text_project_load(const unsigned char *bytes, size_t size,
             for (index = 0; index < page->node_count; ++index) {
                 if (page->nodes[index].key == NULL) break;
             }
-            if (index >= page->node_count || line_data.count != 34) {
+            if (index >= page->node_count ||
+                (line_data.count != 34u && line_data.count != 36u)) {
                 result = uim_ERR_RANGE;
                 goto done;
             }
@@ -1400,6 +1623,16 @@ static uim_Result text_project_load(const unsigned char *bytes, size_t size,
                 goto done;
             }
             node->config_owned = node->config != NULL;
+            node->style_token = NULL;
+            node->action_binding = NULL;
+            if (line_data.count == 36u) {
+                node->style_token = strdup(line_data.tokens[34]);
+                node->action_binding = strdup(line_data.tokens[35]);
+                if (!node->style_token || !node->action_binding) {
+                    result = uim_ERR_NOMEM;
+                    goto done;
+                }
+            }
             if (component_count) {
                 node->components = (LoadComponent *)calloc(component_count, sizeof(*node->components));
                 if (!node->components) { result = uim_ERR_NOMEM; goto done; }
@@ -1475,8 +1708,27 @@ static uim_Result text_project_load(const unsigned char *bytes, size_t size,
             node->has_binding = true;
             continue;
         }
-        result = uim_ERR_RANGE;
-        goto done;
+        /* Layout section delimiter/metadata/node lines are owned by the layout
+         * document codec (uim_layout_document). The project body loader keeps
+         * ignoring them; passthrough and round-trip stay with the layout codec.
+         * 布局节由布局文档编解码负责；主体加载器忽略这些行，未知布局行不导致
+         * 解析失败，原样保留由布局层处理。 */
+        if (strcmp(line_data.tokens[0], "layout") == 0) {
+            if (!layout_section && line_data.count >= 2 &&
+                strcmp(line_data.tokens[1], "begin") == 0) {
+                layout_section = true;
+            } else if (layout_section && line_data.count >= 2 &&
+                       strcmp(line_data.tokens[1], "end") == 0) {
+                layout_section = false;
+            }
+            continue;
+        }
+        if (strcmp(line_data.tokens[0], "lnode") == 0) continue;
+        /* Unknown body / unknown section line: unknown-field passthrough policy.
+         * The body loader must not reject it; the layout document codec retains
+         * the verbatim line for the unified round-trip. 未知字段透传：主体加载器不
+         * 拒绝，原文由布局层保留。 */
+        continue;
     }
 
     if (!entry_page || page_count == 0u) { result = uim_ERR_RANGE; goto done; }
@@ -1882,12 +2134,114 @@ done:
     return result;
 }
 
-uim_Result uir_project_load(const char *path,
-                            UIM_ComponentManager **out_manager,
-                            uim_PageId *out_page,
-                            uim_NodeId *out_root,
-                            char *out_root_path, size_t root_cap,
-                            char *out_name, size_t name_cap) {
+/* Portable byte-substring search (memmem is not in the MSVC CRT). 可移植字节
+ * 子串查找。 */
+static const unsigned char *bytes_find(const unsigned char *hay, size_t hlen,
+                                       const char *needle, size_t nlen) {
+    size_t i;
+    if (!hay || hlen < nlen || nlen == 0u) return NULL;
+    for (i = 0u; i <= hlen - nlen; ++i) {
+        if (memcmp(hay + i, needle, nlen) == 0) return hay + i;
+    }
+    return NULL;
+}
+
+/* Locate the layout section (layout begin ... layout end) inside a combined
+ * body+section buffer. Only the section substring is handed to the layout
+ * codec; body node lines must never reach it. 从组合缓冲区定位布局节区间；
+ * 只把节文本交给布局编解码，主体节点行不进入 layout decoder。 */
+static bool layout_section_range(const unsigned char *bytes, size_t size,
+                                 size_t *out_begin, size_t *out_end) {
+    const unsigned char *base = bytes;
+    const unsigned char *end = bytes + size;
+    const unsigned char *b;
+    const unsigned char *e;
+    if (!bytes || size == 0u) return false;
+    b = bytes_find(base, size, "layout begin\n", 13u);
+    if (!b) b = bytes_find(base, size, "layout begin", 12u);
+    if (!b) return false;
+    e = bytes_find(b, (size_t)(end - b), "layout end\n", 11u);
+    if (e) {
+        e += 11u;
+    } else {
+        e = end;
+    }
+    *out_begin = (size_t)(b - base);
+    *out_end = (size_t)(e - base);
+    return true;
+}
+
+uim_Result uir_project_deserialize_ex(const unsigned char *bytes,
+                                      size_t size,
+                                      UIM_ComponentManager **out_manager,
+                                      uim_PageId *out_page,
+                                      uim_NodeId *out_root,
+                                      char *out_name, size_t name_cap,
+                                      uim_LayoutDocument **out_layout_doc,
+                                      const uim_LayoutCallbacks *callbacks,
+                                      uim_LayoutDiag *diags, size_t diag_cap,
+                                      size_t *out_diag_count, uim_LayoutReport *report) {
+    uim_Result body_r;
+    uim_LayoutDocument *layout = NULL;
+    uim_LayoutReport local_report;
+    size_t local_count = 0u;
+    size_t sec_begin = 0u;
+    size_t sec_end = 0u;
+
+    if (!bytes || size < 8u || !out_manager || !out_page || !out_root ||
+        !out_name || name_cap == 0u) return uim_ERR_ARGUMENT;
+    *out_manager = NULL;
+    *out_page = uim_PAGE_INVALID;
+    *out_root = 0u;
+    out_name[0] = '\0';
+    if (out_layout_doc) *out_layout_doc = NULL;
+
+    body_r = uir_project_deserialize(bytes, size, out_manager, out_page, out_root,
+                                    out_name, name_cap);
+    if (body_r != uim_OK) return body_r;
+
+    /* Decode only the layout section. Legacy body-only files and opaque
+     * payloads migrate in memory to an empty layout document (revision 0).
+     * 只解析布局节；旧档/无节内容内存迁移为空文档，主体节点行不进 decoder。 */
+    if (layout_section_range(bytes, size, &sec_begin, &sec_end)) {
+        uim_Result layout_r = uim_layout_document_decode_uirj_text(
+            bytes + sec_begin, sec_end - sec_begin, &layout,
+            diags, diag_cap, out_diag_count ? out_diag_count : &local_count,
+            report ? report : &local_report);
+        if (layout_r != uim_OK) {
+            uim_component_manager_destroy(*out_manager);
+            *out_manager = NULL;
+            if (layout) uim_layout_document_destroy(layout);
+            return uim_ERR_STATE;
+        }
+    } else {
+        layout = uim_layout_document_create();
+        if (!layout) {
+            uim_component_manager_destroy(*out_manager);
+            *out_manager = NULL;
+            return uim_ERR_NOMEM;
+        }
+    }
+
+    if (out_layout_doc) {
+        *out_layout_doc = layout;
+    } else if (layout) {
+        uim_layout_document_destroy(layout);
+    }
+    (void)callbacks;
+    return uim_OK;
+}
+
+uim_Result uir_project_load_ex(const char *path,
+                               UIM_ComponentManager **out_manager,
+                               uim_PageId *out_page,
+                               uim_NodeId *out_root,
+                               char *out_root_path, size_t root_cap,
+                               char *out_name, size_t name_cap,
+                               uim_LayoutDocument **out_layout_doc,
+                               const uim_LayoutCallbacks *callbacks,
+                               uim_LayoutDiag *diags, size_t diag_cap,
+                               size_t *out_diag_count, uim_LayoutReport *report) {
     unsigned char *bytes = NULL;
     size_t size = 0u;
     uim_Result result;
@@ -1898,14 +2252,25 @@ uim_Result uir_project_load(const char *path,
     *out_page = uim_PAGE_INVALID;
     *out_root = 0u;
     out_name[0] = '\0';
+    if (out_layout_doc) *out_layout_doc = NULL;
     if (!read_whole_file(path, &bytes, &size)) return uim_ERR_NOT_FOUND;
-    result = uir_project_deserialize(bytes, size, out_manager, out_page, out_root,
-                                     out_name, name_cap);
+    result = uir_project_deserialize_ex(bytes, size, out_manager, out_page, out_root,
+        out_name, name_cap, out_layout_doc, callbacks, diags, diag_cap, out_diag_count, report);
     free(bytes);
     if (result != uim_OK) return result;
     if (!out_name[0]) project_name_from_path(path, out_name, name_cap);
     path_dirname(path, out_root_path, root_cap);
     return uim_OK;
+}
+
+uim_Result uir_project_load(const char *path,
+                            UIM_ComponentManager **out_manager,
+                            uim_PageId *out_page,
+                            uim_NodeId *out_root,
+                            char *out_root_path, size_t root_cap,
+                            char *out_name, size_t name_cap) {
+    return uir_project_load_ex(path, out_manager, out_page, out_root, out_root_path,
+        root_cap, out_name, name_cap, NULL, NULL, NULL, 0u, NULL, NULL);
 }
 
 uim_Result uir_project_read_scene_bytes(const char *path,

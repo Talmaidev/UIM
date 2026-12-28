@@ -9,14 +9,21 @@
  * or any global route/stack. Opening a game menu is not a setting page
  * operation and must not call this container.
  *
- * Keys are borrowed pointers. The caller must keep each key alive until the
- * page is destroyed. Fixed capacity, no heap. */
+ * Keys are OWNED by the container: create() copies the caller's key into the
+ * page (inline storage, no heap). The caller may modify or release its source
+ * buffer right after create(); find()/key() keep working. Keys whose length is
+ * >= ZCSR_SETTING_PAGE_KEY_CAP (including the terminating NUL) are rejected
+ * explicitly — never truncated. Strings returned by zcsr_ui_page_manager_key()
+ * stay valid until that page is destroyed. Fixed capacity, no heap.
+ * 中文：key 由容器自己拥有（内联拷贝，无堆分配）；超长显式拒绝不截断；调用方
+ * create 后即可改写/释放原缓冲区；返回的 key 指针在页面销毁前有效。 */
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #define ZCSR_SETTING_PAGE_MANAGER_CAPACITY 16
+#define ZCSR_SETTING_PAGE_KEY_CAP 96
 #define ZCSR_SETTING_PAGE_VISIBLE 1
 #define ZCSR_SETTING_PAGE_HIDDEN 0
 
@@ -25,7 +32,7 @@ typedef uint32_t zcsr_setting_page_id;
 
 typedef struct zcsr_setting_page {
     zcsr_setting_page_id id;
-    const char* key;      /* borrowed; unique inside this container */
+    char key[ZCSR_SETTING_PAGE_KEY_CAP]; /* owned copy; unique inside this container */
     bool visible;
 } zcsr_setting_page;
 
@@ -37,8 +44,9 @@ typedef struct zcsr_ui_page_manager {
 
 void zcsr_ui_page_manager_init(zcsr_ui_page_manager* pm);
 
-/* Create one setting page. Returns the stable id, or ZCSR_SETTING_PAGE_INVALID
- * on NULL input, duplicate key, empty key, full capacity, or id overflow. */
+/* Create one setting page (the key is copied into the container). Returns the
+ * stable id, or ZCSR_SETTING_PAGE_INVALID on NULL input, duplicate key, empty
+ * key, key length >= ZCSR_SETTING_PAGE_KEY_CAP, full capacity, or id overflow. */
 zcsr_setting_page_id zcsr_ui_page_manager_create(zcsr_ui_page_manager* pm, const char* key);
 
 /* Destroy one setting page. Returns false when the id is unknown. */
@@ -50,7 +58,8 @@ bool zcsr_ui_page_manager_find(const zcsr_ui_page_manager* pm, const char* key,
 
 size_t zcsr_ui_page_manager_count(const zcsr_ui_page_manager* pm);
 
-/* Borrowed key, or NULL for an unknown id. */
+/* Borrowed key owned by the container (valid until the page is destroyed),
+ * or NULL for an unknown id. */
 const char* zcsr_ui_page_manager_key(const zcsr_ui_page_manager* pm,
                                      zcsr_setting_page_id id);
 

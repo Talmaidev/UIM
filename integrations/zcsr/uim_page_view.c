@@ -1,221 +1,785 @@
+/* Per-owner UIM document -> Paint translator.
+ *
+ * This is the single translation chain for a .uireproj page: it reads the UIM
+ * document tree (read-only), assembles neutral engine Paint primitives into a
+ * command buffer, and hands the finalized buffer to the paint GL consumer.
+ * It does not touch the legacy ZCSR_UI widget runtime; the bridge file itself
+ * is untouched.
+ *
+ * 归属清晰的 UIM 文档 → Paint 翻译者。这是页面唯一翻译链：只读 UIM 文档树，把中立
+ * Paint 原语组装进命令缓冲，再交给 paint GL 消费者；不触碰旧 ZCSR_UI 控件运行时，
+ * bridge 文件本身不改。
+ */
 #include "uim_page_view.h"
-#include "uim_zcsr_runtime_bridge.h"
-#include "zcsr/ui.h"
-#include "zcsr/ui_draw_v2.h"
-#include "zcsr/ui_gl_render_v2.h"
+#include "uim_text_layout.h"
+
+#include "zcsr/ui_paint.h"
+#include "zcsr/gl_render.h"
 #include "zcsr/assets.h"
+#include "zcsr/ui_text_edit.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #define UIPAGE_RESOURCE_CAP 32u
 #define UIPAGE_ASSET_PATH_CAP 192u
+#define UIPAGE_DEFAULT_FONT_SIZE 14.0f
+#define UIPAGE_GLYPH_CAP 256u
+#define UIPAGE_GLYPH_BYTES (128u * 128u)
+
+/* Per-codepoint resolved metric, cached under the current font handle. */
+typedef struct uim_glyph_metric {
+    uint32_t codepoint;
+    bool     found;
+    float    advance;   /* engine advance_x in the font's reference pixel space */
+} uim_glyph_metric;
+
+/* UIR editor component ids (same numeric domain as zcsr_editor's
+ * ui_editor_component_registry.h; duplicated here because this integration is
+ * built by UIM and must stay independent of the editor target). */
+#define UIR_C_PANEL       0x00010001u
+#define UIR_C_BUTTON      0x00010002u
+#define UIR_C_TOGGLE      0x00010003u
+#define UIR_C_SLIDER      0x00010004u
+#define UIR_C_DROPDOWN    0x00010005u
+#define UIR_C_LABEL       0x00010006u
+#define UIR_C_SEPARATOR   0x00010007u
+#define UIR_C_IMAGE       0x00010008u
+#define UIR_C_TEXT_INPUT  0x00010009u
+#define UIR_C_SCROLL_VIEW 0x0001000Au
+#define UIR_C_NUMERIC_FIELD 0x0001000Fu
+#define UIR_C_STEPPER     0x00010010u
+
+/* Property ids used by the editor registry (uim_component_registry.h). */
+#define UIR_PROP_TEXT       1u
+#define UIR_PROP_COLOR      2u
+#define UIR_PROP_BACKGROUND 3u
+#define UIR_PROP_VALUE      4u
+#define UIR_PROP_CHECKED    5u
+#define UIR_PROP_ASSET      6u
+#define UIR_PROP_FONT_SIZE  7u
+#define UIR_PROP_ALIGN      8u   /* 0=START, 1=CENTER, 2=END (ZCSR_Alignment order) */
+#define UIR_PROP_MIN        19u
+#define UIR_PROP_MAX        20u
+#define UIR_PROP_STEP       21u
+#define UIR_PROP_PRECISION  22u
 
 typedef struct UIPageResource {
     char path[UIPAGE_ASSET_PATH_CAP];
-    uint32_t key;
+    zcsr_paint_texture_handle handle;
     zcsr_gl_texture texture;
-    uint32_t source_w;  /* source pixel size, 0 = unknown (stretch fallback) */
+    uint32_t source_w;   /* source pixel size, 0 = unknown (stretch fallback) */
     uint32_t source_h;
 } UIPageResource;
 
 struct UIPageView {
-    ZCSR_UI* ui;
-    UIM_ZcsrRuntimeBridge bridge;
-    UIM_ComponentManager* manager;
-    uim_PageId page;
+    zcsr_gl_renderer* renderer;          /* borrowed, outlives the view */
     float scale;
-    int width;
-    int height;
-    size_t node_count;
-    uint64_t structure_hash;
-    bool ready;
-    zcsr_gl_renderer* renderer;
+    float dpi_scale;                     /* runtime-supplied; not hard-coded */
     char project_root[512];
     UIPageResource resources[UIPAGE_RESOURCE_CAP];
     size_t resource_count;
+    zcsr_paint_retire_queue* retire;     /* delayed texture release (GPU fence) */
+
+    /* Engine font provider (borrowed; outlives the view). */
+    const zcsr_font* font;
+    uint32_t font_index;
+    uint32_t font_generation;
+    uim_glyph_metric glyphs[UIPAGE_GLYPH_CAP];
+    size_t glyph_count;
+    unsigned char glyph_scratch[UIPAGE_GLYPH_BYTES];
+    size_t missing_glyphs;
+
+    /* Build cache keyed by page / viewport / DPI; invalidated by font or DPI change. */
+    zcsr_paint_buffer* cached_buffer;
+    zcsr_paint_target cached_target;
+    uint64_t cache_key;
+    bool cache_valid;
+    uint32_t build_count;
+    uint32_t cache_hits;
 };
 
-static uint32_t resource_hash(const char* path) {
-    uint32_t h = 2166136261u;
-    while (path && *path) {
-        h ^= (uint32_t)(unsigned char)*path++;
-        h *= 16777619u;
+/* -------------------------------------------------------------------------- */
+/* Small property / color helpers                                              */
+/* -------------------------------------------------------------------------- */
+
+static bool is_visual_type(uint32_t type) {
+    switch (type) {
+        case UIR_C_PANEL: case UIR_C_BUTTON: case UIR_C_TOGGLE: case UIR_C_SLIDER:
+        case UIR_C_DROPDOWN: case UIR_C_LABEL: case UIR_C_SEPARATOR: case UIR_C_IMAGE:
+        case UIR_C_TEXT_INPUT: case UIR_C_SCROLL_VIEW:
+        case UIR_C_NUMERIC_FIELD: case UIR_C_STEPPER:
+            return true;
+        default:
+            return false;
     }
-    return h ? h : 1u;
 }
 
-/* Host resolver: path -> stable key, loading the texture once. Failure is
- * cached as key with texture=0 so a bad asset cannot retry every frame; ZCSR
- * renders a missing-image placeholder for that key. */
-static uint32_t page_resource_resolve(void* user, const char* asset_path) {
-    UIPageView* view = (UIPageView*)user;
-    size_t i;
-    uint32_t key;
-    if (view == NULL || asset_path == NULL || asset_path[0] == '\0') return 0u;
-    if (strlen(asset_path) >= UIPAGE_ASSET_PATH_CAP) return 0u;
-    key = resource_hash(asset_path);
-    for (i = 0; i < view->resource_count; ++i)
-        if (strcmp(view->resources[i].path, asset_path) == 0) return view->resources[i].key;
-    if (view->resource_count >= UIPAGE_RESOURCE_CAP) return 0u;
-    if (view->renderer == NULL) return 0u;
-    (void)zcsr_assets_set_base_dir(view->project_root[0] ? view->project_root : NULL);
-    {
-        UIPageResource* res = &view->resources[view->resource_count++];
-        zcsr_gl_texture texture = 0;
-        int tex_w = 0;
-        int tex_h = 0;
-        char resolved[ZCSR_ASSET_PATH_CAP];
-        FILE* file = NULL;
-        long file_size = 0;
-        unsigned char* encoded = NULL;
-        void* arena = NULL;
-        size_t encoded_cap = 0;
-        size_t arena_cap = 0;
+static ZCSR_Color color_from_u32(int64_t packed) {
+    ZCSR_Color c;
+    uint32_t v = (uint32_t)packed;
+    /* UIM stores colors as 0xAARRGGBB; ZCSR_Color is RGBA floats. */
+    c.a = (float)((v >> 24) & 0xFFu) / 255.0f;
+    c.r = (float)((v >> 16) & 0xFFu) / 255.0f;
+    c.g = (float)((v >> 8) & 0xFFu) / 255.0f;
+    c.b = (float)(v & 0xFFu) / 255.0f;
+    return c;
+}
 
-        /* The engine exposes only the caller-buffer decoder. Load the encoded
-         * bytes once, size a decode arena from the file size with headroom,
-         * upload, then release both scratch buffers. This is load-time work,
-         * not a frame-path allocation. */
-        if (zcsr_assets_resolve(asset_path, resolved, (int)sizeof(resolved)) &&
-            (file = fopen(resolved, "rb")) != NULL) {
-            if (fseek(file, 0, SEEK_END) == 0) file_size = ftell(file);
-            if (file_size > 0) {
-                encoded_cap = (size_t)file_size;
-                arena_cap = encoded_cap * 16u + (4u * 1024u * 1024u);
-                encoded = (unsigned char*)malloc(encoded_cap);
-                arena = malloc(arena_cap);
-                if (encoded && arena) {
-                    (void)zcsr_assets_texture_with_buffers(view->renderer, asset_path,
-                                                           encoded, encoded_cap,
-                                                           arena, arena_cap,
-                                                           &texture, &tex_w, &tex_h);
-                }
-            }
-            fclose(file);
-        }
-        free(encoded);
-        free(arena);
-        snprintf(res->path, sizeof(res->path), "%s", asset_path);
-        res->key = key;
-        res->texture = texture; /* 0 = missing, still a stable key */
-        res->source_w = texture != 0 && tex_w > 0 ? (uint32_t)tex_w : 0u;
-        res->source_h = texture != 0 && tex_h > 0 ? (uint32_t)tex_h : 0u;
+static bool prop_string(const UIM_ComponentManager* m, uim_ComponentInstanceId inst,
+                        uim_PropertyId prop, const char** data, size_t* size) {
+    uim_Value v;
+    if (inst == uim_COMPONENT_INSTANCE_INVALID) return false;
+    if (uim_component_instance_get_property(m, inst, prop, &v) != uim_OK) return false;
+    if (v.type != uim_VALUE_STRING) return false;
+    *data = v.as.string.data;
+    *size = v.as.string.size;
+    return v.as.string.data != NULL;
+}
+
+static bool prop_int64(const UIM_ComponentManager* m, uim_ComponentInstanceId inst,
+                       uim_PropertyId prop, int64_t* out) {
+    uim_Value v;
+    if (inst == uim_COMPONENT_INSTANCE_INVALID) return false;
+    if (uim_component_instance_get_property(m, inst, prop, &v) != uim_OK) return false;
+    if (v.type != uim_VALUE_INT64) return false;
+    *out = v.as.integer;
+    return true;
+}
+
+static bool prop_real(const UIM_ComponentManager* m, uim_ComponentInstanceId inst,
+                      uim_PropertyId prop, double* out) {
+    uim_Value v;
+    if (inst == uim_COMPONENT_INSTANCE_INVALID) return false;
+    if (uim_component_instance_get_property(m, inst, prop, &v) != uim_OK) return false;
+    if (v.type == uim_VALUE_FLOAT64) {
+        *out = v.as.real;
+        return true;
     }
-    return key;
+    if (v.type == uim_VALUE_INT64) {
+        *out = (double)v.as.integer;
+        return true;
+    }
+    return false;
+}
+
+static bool prop_color(const UIM_ComponentManager* m, uim_ComponentInstanceId inst,
+                       uim_PropertyId prop, ZCSR_Color* out) {
+    int64_t packed;
+    if (!prop_int64(m, inst, prop, &packed)) return false;
+    *out = color_from_u32(packed);
+    return true;
+}
+
+/* Pick the node's visual component. Behavior components (Rule/Health/Motion)
+ * must not decide the primitive kind. */
+static uint32_t node_visual_type(const UIM_ComponentManager* m, uim_NodeId node,
+                                 uim_ComponentInstanceId* out_instance) {
+    size_t count = 0u;
+    size_t i;
+    if (out_instance) *out_instance = uim_COMPONENT_INSTANCE_INVALID;
+    if (uim_node_component_count(m, node, &count) == uim_OK) {
+        for (i = 0u; i < count; ++i) {
+            uim_ComponentInstanceInfo info;
+            if (uim_node_component_get_at(m, node, i, &info) == uim_OK &&
+                is_visual_type(info.type_id)) {
+                if (out_instance) *out_instance = info.instance_id;
+                return info.type_id;
+            }
+        }
+    }
+    return 0u;
 }
 
 static uim_NodeId page_root(UIM_ComponentManager* manager, uim_PageId page) {
     size_t count = 0u;
     size_t i;
     if (uim_page_get_node_count(manager, page, &count) != uim_OK) return uim_NODE_INVALID;
-    for (i = 0; i < count; ++i) {
+    for (i = 0u; i < count; ++i) {
         uim_NodeInfo info;
         if (uim_page_get_node_at(manager, page, i, &info) == uim_OK &&
-            (info.parent_id == uim_NODE_INVALID || info.parent_id == 0u)) return info.id;
+            (info.parent_id == uim_NODE_INVALID || info.parent_id == 0u)) {
+            return info.id;
+        }
     }
     return uim_NODE_INVALID;
 }
 
-static uint64_t page_structure_hash(UIM_ComponentManager* manager, uim_PageId page) {
-    size_t count = 0u;
+/* -------------------------------------------------------------------------- */
+/* Texture cache: owned by the view, referenced by handle + generation          */
+/* -------------------------------------------------------------------------- */
+
+static UIPageResource* resource_find(UIPageView* view, const char* path) {
     size_t i;
-    uint64_t hash = 1469598103934665603ull;
-    if (uim_page_get_node_count(manager, page, &count) != uim_OK) return 0u;
-    for (i = 0; i < count; ++i) {
-        uim_NodeInfo info;
-        size_t components = 0u;
-        if (uim_page_get_node_at(manager, page, i, &info) != uim_OK) return 0u;
-        (void)uim_node_component_count(manager, info.id, &components);
-        hash ^= (uint64_t)info.id; hash *= 1099511628211ull;
-        hash ^= (uint64_t)info.parent_id; hash *= 1099511628211ull;
-        hash ^= (uint64_t)info.component_id; hash *= 1099511628211ull;
-        hash ^= (uint64_t)info.space; hash *= 1099511628211ull;
-        hash ^= (uint64_t)info.child_order; hash *= 1099511628211ull;
-        hash ^= (uint64_t)components; hash *= 1099511628211ull;
+    for (i = 0u; i < view->resource_count; ++i) {
+        if (strcmp(view->resources[i].path, path) == 0) return &view->resources[i];
     }
-    return hash;
+    return NULL;
+}
+
+/* Load an asset once. Failure is cached with texture=0 so a bad asset does not
+ * retry every frame; the paint consumer draws a missing-resource placeholder. */
+static UIPageResource* resource_ensure(UIPageView* view, zcsr_gl_renderer* renderer,
+                                      const char* asset_path) {
+    UIPageResource* res;
+    zcsr_gl_texture texture = 0;
+    int tex_w = 0;
+    int tex_h = 0;
+    unsigned char* encoded = NULL;
+    void* arena = NULL;
+    size_t encoded_cap = 0u;
+    size_t arena_cap = 0u;
+    FILE* file = NULL;
+    long file_size = 0;
+    char resolved[ZCSR_ASSET_PATH_CAP];
+
+    if (asset_path == NULL || asset_path[0] == '\0') return NULL;
+    res = resource_find(view, asset_path);
+    if (res != NULL) return res;
+    if (view->resource_count >= UIPAGE_RESOURCE_CAP || renderer == NULL) return NULL;
+
+    if (zcsr_assets_resolve(asset_path, resolved, (int)sizeof(resolved)) &&
+        (file = fopen(resolved, "rb")) != NULL) {
+        if (fseek(file, 0, SEEK_END) == 0) file_size = ftell(file);
+        fclose(file);
+        file = NULL;
+        if (file_size > 0) {
+            encoded_cap = (size_t)file_size;
+            arena_cap = encoded_cap * 16u + (4u * 1024u * 1024u);
+            encoded = (unsigned char*)malloc(encoded_cap);
+            arena = malloc(arena_cap);
+            if (encoded && arena) {
+                (void)zcsr_assets_texture_with_buffers(renderer, asset_path,
+                                                       encoded, encoded_cap,
+                                                       arena, arena_cap,
+                                                       &texture, &tex_w, &tex_h);
+            }
+        }
+    }
+    free(encoded);
+    free(arena);
+
+    res = &view->resources[view->resource_count++];
+    snprintf(res->path, sizeof(res->path), "%s", asset_path);
+    res->handle.index = (uint32_t)view->resource_count;
+    res->handle.generation = 1u;
+    res->texture = texture;
+    res->source_w = texture != 0 && tex_w > 0 ? (uint32_t)tex_w : 0u;
+    res->source_h = texture != 0 && tex_h > 0 ? (uint32_t)tex_h : 0u;
+    return res;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Document -> Paint translation                                                */
+/* -------------------------------------------------------------------------- */
+
+typedef struct {
+    UIM_ComponentManager* manager;
+    UIPageView* view;
+    zcsr_gl_renderer* renderer;
+    zcsr_paint_buffer* paint;
+    float scale;
+    float ox;
+    float oy;
+} TranslateCtx;
+
+static ZCSR_Rect client_rect(const uim_NodeInfo* info, TranslateCtx* ctx, bool is_root) {
+    ZCSR_Rect r;
+    r.x = info->local_rect.x * ctx->scale + (is_root ? ctx->ox : 0.0f);
+    r.y = info->local_rect.y * ctx->scale + (is_root ? ctx->oy : 0.0f);
+    r.width = info->local_rect.width * ctx->scale;
+    r.height = info->local_rect.height * ctx->scale;
+    return r;
+}
+
+/* Resolve one codepoint through the engine font and cache the metric under the
+ * current font handle. Missing glyphs take the documented full-em fallback and
+ * are counted; the fallback is observable through uipage_view_missing_glyphs.
+ * 经 engine 字体解析单个码点并按当前字体句柄入缓存；缺字形走整字宽 fallback 并计数，
+ * 可经 missing_glyphs 观测，不静默猜宽度。 */
+static const uim_glyph_metric* glyph_resolve(UIPageView* view, uint32_t cp, float size) {
+    size_t i;
+    uim_glyph_metric slot;
+    zcsr_font_glyph_info info;
+    bool found = false;
+    float advance = 0.0f;
+
+    for (i = 0u; i < view->glyph_count; ++i) {
+        if (view->glyphs[i].codepoint == cp) return &view->glyphs[i];
+    }
+
+    if (view->font != NULL) {
+        if (zcsr_font_rasterize(view->font, cp, view->glyph_scratch,
+                                UIPAGE_GLYPH_BYTES, &info)) {
+            found = true;
+            advance = info.advance_x;
+        }
+    }
+    if (!found) {
+        /* Documented fallback: one em advance for a missing codepoint. */
+        advance = size;
+        ++view->missing_glyphs;
+    }
+
+    if (view->glyph_count < UIPAGE_GLYPH_CAP) {
+        slot.codepoint = cp;
+        slot.found = found;
+        slot.advance = advance;
+        view->glyphs[view->glyph_count] = slot;
+        return &view->glyphs[view->glyph_count++];
+    }
+    /* Cache full: compute the caller-owned value without storing. */
+    slot.codepoint = cp;
+    slot.found = found;
+    slot.advance = advance;
+    view->glyphs[UIPAGE_GLYPH_CAP - 1u] = slot;
+    return &view->glyphs[UIPAGE_GLYPH_CAP - 1u];
+}
+
+/* Advance callback for the layout atom: cached engine advance per codepoint. */
+static float text_advance(void* user, uint32_t cp) {
+    UIPageView* view = (UIPageView*)user;
+    const uim_glyph_metric* g = glyph_resolve(view, cp, UIPAGE_DEFAULT_FONT_SIZE);
+    return g != NULL ? g->advance : 0.0f;
+}
+
+/* Sum engine kerning between adjacent codepoints of a UTF-8 string. */
+static float kerning_sum(UIPageView* view, const char* utf8, size_t bytes) {
+    size_t pos = 0u;
+    uint32_t prev = 0u;
+    bool have_prev = false;
+    float kern = 0.0f;
+
+    if (view->font == NULL || utf8 == NULL || bytes == 0u) return 0.0f;
+    while (pos < bytes) {
+        uint32_t cp = 0u;
+        size_t seq = 0u;
+        if (!zcsr_text_utf8_codepoint(utf8, bytes, pos, &cp, &seq)) break;
+        if (have_prev) {
+            float k = 0.0f;
+            if (zcsr_font_get_kerning(view->font, prev, cp, &k)) kern += k;
+        }
+        prev = cp;
+        have_prev = true;
+        pos += seq;
+    }
+    return kern;
+}
+
+static ZCSR_Alignment prop_align(const UIM_ComponentManager* m, uim_ComponentInstanceId inst) {
+    int64_t v;
+    if (!prop_int64(m, inst, UIR_PROP_ALIGN, &v)) return ZCSR_ALIGN_START;
+    if (v == (int64_t)ZCSR_ALIGN_CENTER) return ZCSR_ALIGN_CENTER;
+    if (v == (int64_t)ZCSR_ALIGN_END) return ZCSR_ALIGN_END;
+    return ZCSR_ALIGN_START;
+}
+
+static void append_text(TranslateCtx* ctx, const ZCSR_Rect* rect,
+                        const char* text, size_t text_bytes, ZCSR_Color color,
+                        double font_size, ZCSR_Alignment align) {
+    zcsr_paint_text_run run;
+    UIPageView* view = ctx->view;
+    float size = (float)font_size > 0.0f ? (float)font_size : UIPAGE_DEFAULT_FONT_SIZE;
+    float measured_h = size;
+    if (text == NULL || text_bytes == 0u) return;
+
+    if (view->font != NULL) {
+        zcsr_font_metrics_info m;
+        if (zcsr_font_get_metrics(view->font, &m)) measured_h = m.line_height;
+    }
+
+    {
+        uim_Result rc;
+        float measured_w = 0.0f;
+        rc = uim_text_measure(text, text_bytes, text_advance, view, &measured_w);
+        if (rc == uim_OK) measured_w += kerning_sum(view, text, text_bytes);
+        memset(&run, 0, sizeof(run));
+        run.utf8 = text;
+        run.byte_count = text_bytes;
+        run.font_index = view->font_index;
+        run.font_generation = view->font_generation;
+        run.font_size = size;
+        run.color = color;
+        run.align = align;
+        run.measured_width = measured_w;
+        run.measured_height = measured_h;
+    }
+    run.clip = *rect;
+    run.shaped = false;   /* shaping request; metrics come from the layout/font provider */
+    run.line_count = 0u;
+    run.line_y_offsets = NULL;
+    (void)zcsr_paint_append_text(ctx->paint, rect, &run);
+}
+
+static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) {
+    uim_NodeInfo info;
+    uim_ComponentInstanceId instance = uim_COMPONENT_INSTANCE_INVALID;
+    uint32_t type;
+    ZCSR_Rect rect;
+    ZCSR_Color bg = { 0.12f, 0.13f, 0.15f, 1.0f };
+    ZCSR_Color fg = { 0.92f, 0.92f, 0.92f, 1.0f };
+    ZCSR_Color value_color = { 0.30f, 0.55f, 0.85f, 1.0f };
+    const char* text = NULL;
+    size_t text_bytes = 0u;
+    const char* asset = NULL;
+    size_t asset_bytes = 0u;
+    double value = 100.0;
+    double vmin = 0.0, vmax = 100.0, vstep = 1.0;
+    double vprecision = 1.0;
+    double font_size = UIPAGE_DEFAULT_FONT_SIZE;
+    ZCSR_Alignment align = ZCSR_ALIGN_START;
+    char num_buf[32];
+    const char* value_text = NULL;
+    size_t value_text_bytes = 0u;
+    (void)asset_bytes;
+
+    if (uim_node_get(ctx->manager, node_id, &info) != uim_OK) return;
+    if (!info.visible) return;   /* invisible node and its subtree are skipped */
+
+    type = node_visual_type(ctx->manager, node_id, &instance);
+    if (type == 0u) type = UIR_C_PANEL;
+    rect = client_rect(&info, ctx, is_root);
+
+    (void)prop_color(ctx->manager, instance, UIR_PROP_BACKGROUND, &bg);
+    (void)prop_color(ctx->manager, instance, UIR_PROP_COLOR, &fg);
+    (void)prop_string(ctx->manager, instance, UIR_PROP_TEXT, &text, &text_bytes);
+    (void)prop_string(ctx->manager, instance, UIR_PROP_ASSET, &asset, &asset_bytes);
+    (void)prop_real(ctx->manager, instance, UIR_PROP_VALUE, &value);
+    (void)prop_real(ctx->manager, instance, UIR_PROP_MIN, &vmin);
+    (void)prop_real(ctx->manager, instance, UIR_PROP_MAX, &vmax);
+    (void)prop_real(ctx->manager, instance, UIR_PROP_STEP, &vstep);
+    (void)prop_real(ctx->manager, instance, UIR_PROP_PRECISION, &vprecision);
+    (void)prop_real(ctx->manager, instance, UIR_PROP_FONT_SIZE, &font_size);
+    align = prop_align(ctx->manager, instance);
+
+    /* Clamp the numeric value to its declared [min, max] (defaults 0..100). */
+    if (vmax < vmin) { double t = vmin; vmin = vmax; vmax = t; }
+    if (value < vmin) value = vmin;
+    if (value > vmax) value = vmax;
+
+    switch (type) {
+        case UIR_C_PANEL: {
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
+                                               ZCSR_PAINT_BLEND_SOURCE_OVER);
+            break;
+        }
+        case UIR_C_BUTTON: {
+            (void)zcsr_paint_append_rounded_rect(ctx->paint, &rect, 6.0f, bg,
+                                                  ZCSR_PAINT_BLEND_SOURCE_OVER);
+            if (text != NULL) append_text(ctx, &rect, text, text_bytes, fg, font_size, align);
+            break;
+        }
+        case UIR_C_LABEL:
+        case UIR_C_TEXT_INPUT:
+        case UIR_C_DROPDOWN: {
+            if (text != NULL) append_text(ctx, &rect, text, text_bytes, fg, font_size, align);
+            break;
+        }
+        case UIR_C_TOGGLE: {
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
+                                               ZCSR_PAINT_BLEND_SOURCE_OVER);
+            if (text != NULL) append_text(ctx, &rect, text, text_bytes, fg, font_size, align);
+            break;
+        }
+        case UIR_C_SLIDER: {
+            ZCSR_Rect fill = rect;
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
+                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+            if (value < 0.0) value = 0.0;
+            if (value > 100.0) value = 100.0;
+            fill.width = rect.width * (float)(value / 100.0);
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &fill, value_color,
+                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+            break;
+        }
+        case UIR_C_NUMERIC_FIELD: {
+            int prec = (int)vprecision;
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
+                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+            (void)zcsr_paint_append_stroke_rect(ctx->paint, &rect, 1.0f, fg,
+                                               ZCSR_PAINT_BLEND_SOURCE_OVER);
+            if (text != NULL) {
+                value_text = text;
+                value_text_bytes = text_bytes;
+            } else {
+                if (prec < 0) prec = 0;
+                if (prec > 6) prec = 6;
+                snprintf(num_buf, sizeof(num_buf), "%.*f", prec, value);
+                value_text = num_buf;
+                value_text_bytes = strlen(num_buf);
+            }
+            append_text(ctx, &rect, value_text, value_text_bytes, fg, font_size, align);
+            break;
+        }
+        case UIR_C_STEPPER: {
+            ZCSR_Rect minus = rect;
+            ZCSR_Rect plus = rect;
+            ZCSR_Rect mid = rect;
+            float btn_w = rect.width * 0.28f;
+            int prec = (int)vprecision;
+            minus.width = btn_w;
+            plus.x = rect.x + rect.width - btn_w;
+            plus.width = btn_w;
+            mid.x = minus.x + btn_w;
+            mid.width = rect.width - 2.0f * btn_w;
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
+                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+            (void)zcsr_paint_append_stroke_rect(ctx->paint, &rect, 1.0f, fg,
+                                               ZCSR_PAINT_BLEND_SOURCE_OVER);
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &minus, value_color,
+                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+            (void)zcsr_paint_append_stroke_rect(ctx->paint, &minus, 1.0f, fg,
+                                               ZCSR_PAINT_BLEND_SOURCE_OVER);
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &plus, value_color,
+                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+            (void)zcsr_paint_append_stroke_rect(ctx->paint, &plus, 1.0f, fg,
+                                               ZCSR_PAINT_BLEND_SOURCE_OVER);
+            if (text != NULL) {
+                value_text = text;
+                value_text_bytes = text_bytes;
+            } else {
+                if (prec < 0) prec = 0;
+                if (prec > 6) prec = 6;
+                snprintf(num_buf, sizeof(num_buf), "%.*f", prec, value);
+                value_text = num_buf;
+                value_text_bytes = strlen(num_buf);
+            }
+            append_text(ctx, &mid, value_text, value_text_bytes, fg, font_size,
+                        ZCSR_ALIGN_CENTER);
+            break;
+        }
+        case UIR_C_SEPARATOR: {
+            zcsr_paint_point p0 = { rect.x, rect.y + rect.height * 0.5f };
+            zcsr_paint_point p1 = { rect.x + rect.width, rect.y + rect.height * 0.5f };
+            (void)zcsr_paint_append_line(ctx->paint, &p0, &p1, 1.0f, fg,
+                                         ZCSR_PAINT_BLEND_SOURCE_OVER);
+            break;
+        }
+        case UIR_C_IMAGE: {
+            UIPageResource* res = NULL;
+            zcsr_paint_texture_slot slot;
+            if (asset != NULL) res = resource_ensure(ctx->view, ctx->renderer, asset);
+            if (res == NULL) break;
+            memset(&slot, 0, sizeof(slot));
+            slot.texture = res->handle;
+            slot.uv_rect = (ZCSR_Rect){ 0.0f, 0.0f, 1.0f, 1.0f };
+            slot.filter = ZCSR_PAINT_FILTER_LINEAR;
+            slot.color_space = ZCSR_COLOR_SPACE_DISPLAY;
+            slot.source_w = res->source_w;
+            slot.source_h = res->source_h;
+            slot.has_alpha = true;
+            slot.tint = fg;
+            (void)zcsr_paint_append_texture(ctx->paint, &rect, &slot);
+            break;
+        }
+        case UIR_C_SCROLL_VIEW: {
+            /* Clip the subtree to this container; restored after children below. */
+            (void)zcsr_paint_append_clip_push(ctx->paint, &rect);
+            break;
+        }
+        default:
+            break;
+    }
+
+    {
+        size_t idx = 0u;
+        uim_NodeInfo child;
+        while (uim_node_get_child(ctx->manager, node_id, idx, &child) == uim_OK) {
+            translate_node(ctx, child.id, false);
+            ++idx;
+        }
+    }
+
+    if (type == UIR_C_SCROLL_VIEW) {
+        (void)zcsr_paint_append_clip_pop(ctx->paint);
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* View lifecycle                                                              */
+/* -------------------------------------------------------------------------- */
+
+/* Drop the cached finalized buffer and mark the build cache stale. */
+static void cache_invalidate(UIPageView* view) {
+    if (view->cached_buffer != NULL) {
+        zcsr_paint_buffer_destroy(view->cached_buffer);
+        view->cached_buffer = NULL;
+    }
+    view->cache_valid = false;
 }
 
 UIPageView* uipage_view_create(void) {
     UIPageView* view = (UIPageView*)calloc(1, sizeof(*view));
-    if (!view) return NULL;
-    view->page = uim_PAGE_INVALID;
+    if (view == NULL) return NULL;
     view->scale = 1.0f;
+    view->dpi_scale = 1.0f;
+    view->retire = zcsr_paint_retire_create(8u);
+    if (view->retire == NULL) {
+        free(view);
+        return NULL;
+    }
     return view;
 }
 
 bool uipage_view_set_project_root(UIPageView* view, const char* root) {
-    if (!view) return false;
+    if (view == NULL) return false;
     if (root == NULL) root = "";
     if (strlen(root) >= sizeof(view->project_root)) return false;
     snprintf(view->project_root, sizeof(view->project_root), "%s", root);
+    cache_invalidate(view);
     return true;
 }
 
-static bool ui_create(UIPageView* view, UIM_ComponentManager* manager, int w, int h) {
-    ZCSR_UIConfig cfg;
-    if (view->ui) {
-        zcsr_ui_destroy(view->ui);
-        view->ui = NULL;
-    }
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.max_nodes = 256u;
-    cfg.event_queue_capacity = 64u;
-    cfg.draw_command_capacity = 512u;
-    cfg.viewport_width = (float)(w > 0 ? w : 800);
-    cfg.viewport_height = (float)(h > 0 ? h : 600);
-    if (zcsr_ui_create(&cfg, &view->ui) != ZCSR_OK) {
-        view->ui = NULL;
-        return false;
-    }
-    view->manager = manager;
-    uim_zcsr_runtime_bridge_create(&view->bridge, view->ui, view->manager);
-    uim_zcsr_runtime_bridge_set_resource_resolver(&view->bridge,
-                                                   page_resource_resolve, view);
-    view->ready = false;
+bool uipage_view_set_dpi_scale(UIPageView* view, float dpi_scale) {
+    if (view == NULL) return false;
+    if (!isfinite(dpi_scale) || dpi_scale <= 0.0f) return false;
+    view->dpi_scale = dpi_scale;
+    cache_invalidate(view);   /* DPI-keyed build cache: old scaled geometry must not survive */
     return true;
+}
+
+float uipage_view_dpi_scale(const UIPageView* view) {
+    return view != NULL && view->dpi_scale > 0.0f ? view->dpi_scale : 1.0f;
+}
+
+bool uipage_view_set_font(UIPageView* view, uint32_t font_index,
+                          uint32_t font_generation, const zcsr_font* font) {
+    if (view == NULL) return false;
+    view->font = font;
+    view->font_index = font_index;
+    view->font_generation = font_generation;
+    view->glyph_count = 0u;
+    view->missing_glyphs = 0u;
+    cache_invalidate(view);   /* new handle/generation rebuilds the glyph + build caches */
+    return true;
+}
+
+uint32_t uipage_view_font_index(const UIPageView* view) {
+    return view != NULL ? view->font_index : 0u;
+}
+
+uint32_t uipage_view_font_generation(const UIPageView* view) {
+    return view != NULL ? view->font_generation : 0u;
+}
+
+size_t uipage_view_missing_glyphs(const UIPageView* view) {
+    return view != NULL ? view->missing_glyphs : 0u;
+}
+
+uint32_t uipage_view_build_count(const UIPageView* view) {
+    return view != NULL ? view->build_count : 0u;
+}
+
+uint32_t uipage_view_cache_hits(const UIPageView* view) {
+    return view != NULL ? view->cache_hits : 0u;
+}
+
+/* Drain every retired texture whose fence has reached `completed_fence`, match
+ * the retired handle to its cached resource and release the GL texture. Entries
+ * above the fence stay queued. Returns the number of entries drained. */
+static size_t drain_retired(UIPageView* view, uint64_t completed_fence) {
+    zcsr_paint_retire_entry drained[UIPAGE_RESOURCE_CAP];
+    size_t n, k, i;
+    UIPageResource* res;
+    if (view == NULL || view->retire == NULL) return 0u;
+    n = zcsr_paint_retire_drain(view->retire, completed_fence, drained,
+                                (size_t)UIPAGE_RESOURCE_CAP);
+    for (k = 0u; k < n; ++k) {
+        if (view->renderer == NULL) continue;
+        for (i = 0u; i < view->resource_count; ++i) {
+            res = &view->resources[i];
+            if (zcsr_paint_texture_handle_equal(res->handle, drained[k].texture)) {
+                if (res->texture != 0u)
+                    zcsr_gl_texture_destroy(view->renderer, res->texture);
+                res->texture = 0u;
+            }
+        }
+    }
+    return n;
 }
 
 void uipage_view_destroy(UIPageView* view) {
     size_t i;
-    if (!view) return;
-    if (view->ui) zcsr_ui_destroy(view->ui);
-    if (view->renderer) {
-        for (i = 0; i < view->resource_count; ++i)
-            if (view->resources[i].texture)
+    if (view == NULL) return;
+
+    cache_invalidate(view);
+
+    /* Drain any retired textures pending a fence; release through the borrowed
+     * renderer while it is still alive. */
+    if (view->retire != NULL) {
+        drain_retired(view, (uint64_t)-1);
+        zcsr_paint_retire_destroy(view->retire);
+    }
+
+    if (view->renderer != NULL) {
+        for (i = 0u; i < view->resource_count; ++i) {
+            if (view->resources[i].texture != 0u) {
                 zcsr_gl_texture_destroy(view->renderer, view->resources[i].texture);
+            }
+        }
     }
     free(view);
 }
 
-float uipage_view_scale(const UIPageView* view) {
-    return view ? view->scale : 1.0f;
+size_t uipage_view_retired_count(const UIPageView* view) {
+    if (view == NULL || view->retire == NULL) return 0u;
+    return zcsr_paint_retire_pending(view->retire);
 }
 
-bool uipage_view_render(UIPageView* view, zcsr_gl_renderer* renderer,
-                        UIM_ComponentManager* manager, uim_PageId page,
-                        int x, int y, int w, int h) {
+uim_Result uipage_view_drain_retired(UIPageView* view, uint64_t fence_ns) {
+    if (view == NULL) return uim_ERR_ARGUMENT;
+    (void)drain_retired(view, fence_ns);
+    return uim_OK;
+}
+
+uim_Result uipage_view_submit_retired(UIPageView* view,
+                                      zcsr_paint_texture_handle texture, uint64_t fence) {
+    ZCSR_Result r;
+    if (view == NULL) return uim_ERR_ARGUMENT;
+    if (view->retire == NULL) return uim_ERR_STATE;
+    r = zcsr_paint_retire_submit(view->retire, texture, fence, 0u);
+    return r == ZCSR_OK ? uim_OK : uim_ERR_NOMEM;
+}
+
+float uipage_view_scale(const UIPageView* view) {
+    return view != NULL ? view->scale : 1.0f;
+}
+
+static uint64_t build_cache_key(uim_PageId page, int w, int h, float dpi) {
+    uint64_t key = (uint64_t)page;
+    key ^= (uint64_t)(w & 0x7fffffff) << 32;
+    key ^= (uint64_t)(h & 0x7fffffff) << 16;
+    key ^= (uint64_t)(int32_t)(dpi * 1000.0f);
+    return key;
+}
+
+bool uipage_view_build_paint(UIPageView* view, UIM_ComponentManager* manager,
+                             uim_PageId page, int x, int y, int w, int h,
+                             zcsr_paint_buffer** out_buffer,
+                             zcsr_paint_target* out_target) {
     uim_NodeId root;
     uim_NodeInfo root_info;
-    size_t node_count = 0u;
-    uint64_t structure_hash;
+    zcsr_paint_buffer* paint;
+    TranslateCtx ctx;
+    zcsr_paint_target target;
     float base_w = 1280.0f;
     float base_h = 800.0f;
-    float scale;
-    float ox;
-    float oy;
-    if (!view || !renderer || !manager || page == uim_PAGE_INVALID || w <= 0 || h <= 0)
+    float scale, ox, oy;
+    uint64_t key;
+
+    if (view == NULL || manager == NULL || out_buffer == NULL || out_target == NULL ||
+        page == uim_PAGE_INVALID || w <= 0 || h <= 0) {
         return false;
-    view->renderer = renderer;
-    if (view->project_root[0])
+    }
+    if (view->project_root[0] != '\0') {
         (void)zcsr_assets_set_base_dir(view->project_root);
+    }
 
     root = page_root(manager, page);
     if (root == uim_NODE_INVALID) return false;
     if (uim_node_get(manager, root, &root_info) != uim_OK) return false;
-    (void)uim_page_get_node_count(manager, page, &node_count);
-    structure_hash = page_structure_hash(manager, page);
     if (root_info.local_rect.width > 0.0f && root_info.local_rect.height > 0.0f) {
         base_w = root_info.local_rect.width;
         base_h = root_info.local_rect.height;
@@ -226,42 +790,88 @@ bool uipage_view_render(UIPageView* view, zcsr_gl_renderer* renderer,
     ox = (float)x + ((float)w - base_w * scale) * 0.5f;
     oy = (float)y + ((float)h - base_h * scale) * 0.5f;
 
-    /* Node identity in ZCSR is assigned by the bridge, so a structural edit
-     * (add/remove/reparent) needs a fresh mapping. Property edits reuse it. */
-    if (!view->ui || view->manager != manager || view->page != page ||
-        view->width != w || view->height != h || view->node_count != node_count ||
-        view->structure_hash != structure_hash) {
-        if (!ui_create(view, manager, w, h)) return false;
-        view->page = page;
-        view->width = w;
-        view->height = h;
-        view->node_count = node_count;
-        view->structure_hash = structure_hash;
-        uim_zcsr_runtime_bridge_set_view(&view->bridge, scale, ox, oy);
-        (void)uim_zcsr_runtime_bridge_sync_page(&view->bridge, page);
-        view->ready = true;
-    } else {
-        /* Document edits (x/y/w/h/color/text) must land in the next frame. */
-        uim_zcsr_runtime_bridge_set_view(&view->bridge, scale, ox, oy);
-        (void)uim_zcsr_runtime_bridge_sync_page(&view->bridge, page);
-    }
-    if (!view->ready) return false;
+    target.dpi_scale = view->dpi_scale > 0.0f ? view->dpi_scale : 1.0f;
+    target.target_width_px = w;
+    target.target_height_px = h;
+    target.root_clip.x = (float)x;
+    target.root_clip.y = (float)y;
+    target.root_clip.width = (float)w;
+    target.root_clip.height = (float)h;
 
-    (void)zcsr_ui_set_viewport(view->ui, (float)w, (float)h);
-    (void)zcsr_ui_build_draw_list(view->ui);
-    {
-        zcsr_ui_gl_resource resources[UIPAGE_RESOURCE_CAP];
-        size_t i;
-        for (i = 0; i < view->resource_count; ++i) {
-            memset(&resources[i], 0, sizeof resources[i]);
-            resources[i].resource_key = view->resources[i].key;
-            resources[i].texture = view->resources[i].texture;
-            resources[i].source_w = view->resources[i].source_w;
-            resources[i].source_h = view->resources[i].source_h;
-        }
-        if (zcsr_ui_gl_render_v2(renderer, view->ui, resources, view->resource_count) != ZCSR_OK)
-            return false;
+    key = build_cache_key(page, w, h, target.dpi_scale);
+
+    /* DPI/page/viewport-keyed build cache: a matching key reuses the finalized
+     * buffer; any mismatch invalidates and rebuilds. */
+    if (view->cache_valid && view->cached_buffer != NULL && key == view->cache_key) {
+        ++view->cache_hits;
+        *out_buffer = view->cached_buffer;
+        *out_target = target;
+        view->scale = scale;
+        return true;
     }
+    cache_invalidate(view);
+
+    paint = zcsr_paint_buffer_create(NULL);
+    if (paint == NULL) return false;
+
+    ctx.manager = manager;
+    ctx.view = view;
+    ctx.renderer = view->renderer;
+    ctx.paint = paint;
+    ctx.scale = scale;
+    ctx.ox = ox;
+    ctx.oy = oy;
+
+    translate_node(&ctx, root, true);
+
+    if (zcsr_paint_buffer_finalize(paint) != ZCSR_OK) {
+        zcsr_paint_buffer_destroy(paint);
+        return false;
+    }
+
+    view->cached_buffer = paint;
+    view->cached_target = target;
+    view->cache_key = key;
+    view->cache_valid = true;
+    ++view->build_count;
+
+    *out_buffer = paint;
+    *out_target = target;
     view->scale = scale;
+    return true;
+}
+
+bool uipage_view_render(UIPageView* view, zcsr_gl_renderer* renderer,
+                        UIM_ComponentManager* manager, uim_PageId page,
+                        int x, int y, int w, int h) {
+    zcsr_paint_buffer* paint;
+    zcsr_paint_target target;
+    zcsr_paint_view view_out;
+    size_t i;
+    zcsr_paint_gl_binding bindings[UIPAGE_RESOURCE_CAP];
+    size_t binding_count = 0u;
+
+    if (view == NULL || renderer == NULL || manager == NULL ||
+        page == uim_PAGE_INVALID || w <= 0 || h <= 0) {
+        return false;
+    }
+    view->renderer = renderer;
+
+    if (!uipage_view_build_paint(view, manager, page, x, y, w, h, &paint, &target)) {
+        return false;
+    }
+    if (zcsr_paint_submit(paint, &target, &view_out) != ZCSR_OK) return false;
+
+    for (i = 0u; i < view->resource_count; ++i) {
+        if (view->resources[i].texture != 0u) {
+            bindings[binding_count].handle = view->resources[i].handle;
+            bindings[binding_count].gl_texture = view->resources[i].texture;
+            ++binding_count;
+        }
+    }
+
+    (void)zcsr_paint_gl_render(renderer, &view_out, bindings, binding_count);
+
+    zcsr_paint_release(paint, &view_out);
     return true;
 }

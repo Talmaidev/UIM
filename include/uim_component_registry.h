@@ -29,7 +29,9 @@ enum {
     uim_COMPONENT_MOTION      = 0x0001000Bu,
     uim_COMPONENT_HEALTH      = 0x0001000Cu,
     uim_COMPONENT_RULE        = 0x0001000Du,
-    uim_COMPONENT_GAME_DPI    = 0x0001000Eu
+    uim_COMPONENT_GAME_DPI    = 0x0001000Eu,
+    uim_COMPONENT_NUMERIC_FIELD = 0x0001000Fu,
+    uim_COMPONENT_STEPPER     = 0x00010010u
 };
 
 enum {
@@ -151,7 +153,12 @@ enum {
     uim_PROPERTY_RADIUS      = 15u,
     uim_PROPERTY_TAG         = 16u,
     uim_PROPERTY_TARGET_PAGE = 17u,
-    uim_PROPERTY_MULTIPLIER  = 18u
+    uim_PROPERTY_MULTIPLIER  = 18u,
+    uim_PROPERTY_MIN         = 19u,
+    uim_PROPERTY_MAX         = 20u,
+    uim_PROPERTY_STEP        = 21u,
+    uim_PROPERTY_PRECISION   = 22u,
+    uim_PROPERTY_ACTION_BINDING = 23u
 };
 
 /* Rule 数据（M3）：trigger / selector / effect 都由整数枚举承载，
@@ -179,9 +186,9 @@ enum {
  * y 相差零点几像素。 */
 #define uim_RULE_ALIGN_TOLERANCE 8.0
 
-/* Register the fourteen builtin component descriptors below (10 visual
- * primitives + Motion/Health/Rule + GameDPI). Idempotent: an already-registered
- * type is left untouched. */
+/* Register the sixteen builtin component descriptors below (10 visual
+ * primitives + Motion/Health/Rule + GameDPI + NumericField/Stepper). Idempotent:
+ * an already-registered type is left untouched. */
 uim_Result uim_component_registry_register_builtins(uim_ComponentRegistry *registry);
 const uim_ComponentTypeDesc *uim_component_registry_builtin_desc(uim_ComponentTypeId type_id);
 

@@ -3,6 +3,7 @@
  * fails if a builtin is lost, duplicated, or registered without a usable
  * property surface. */
 #include "uim_component_registry.h"
+#include "uim_component_manager.h"
 #include "uim_input_scale.h"
 
 #include <math.h>
@@ -21,7 +22,8 @@ int main(void) {
         uim_COMPONENT_SLIDER, uim_COMPONENT_DROPDOWN, uim_COMPONENT_LABEL,
         uim_COMPONENT_SEPARATOR, uim_COMPONENT_IMAGE, uim_COMPONENT_TEXT_INPUT,
         uim_COMPONENT_SCROLL_VIEW, uim_COMPONENT_MOTION, uim_COMPONENT_HEALTH,
-        uim_COMPONENT_RULE, uim_COMPONENT_GAME_DPI
+        uim_COMPONENT_RULE, uim_COMPONENT_GAME_DPI,
+        uim_COMPONENT_NUMERIC_FIELD, uim_COMPONENT_STEPPER
     };
     const size_t expected_count = sizeof(expected) / sizeof(expected[0]);
     uim_ComponentRegistryConfig config;
@@ -69,6 +71,73 @@ int main(void) {
         CHECK(desc.properties[0].property_id == uim_PROPERTY_MULTIPLIER);
         CHECK(fabs(desc.properties[0].numeric_min - uim_INPUT_SCALE_SENSITIVITY_MIN) < 1e-6);
         CHECK(fabs(desc.properties[0].numeric_max - uim_INPUT_SCALE_SENSITIVITY_MAX) < 1e-6);
+    }
+
+    /* Numeric field / stepper: attach to a real node, read defaults, write the
+     * editable numeric/string surface through the registry-validated setter, and
+     * reject inconsistent range / step / out-of-range values. */
+    {
+        UIM_ComponentManagerConfig mcfg;
+        UIM_ComponentManager *manager = NULL;
+        uim_PageId page = uim_PAGE_INVALID;
+        uim_NodeId node = uim_NODE_INVALID;
+        uim_NodeDesc desc;
+        uim_ComponentInstanceId inst = uim_COMPONENT_INSTANCE_INVALID;
+        uim_ComponentInstanceId inst2 = uim_COMPONENT_INSTANCE_INVALID;
+        uim_Value got;
+        uim_Result rc;
+
+        memset(&mcfg, 0, sizeof(mcfg));
+        CHECK(uim_component_manager_create(&mcfg, &manager) == uim_OK);
+        CHECK(uim_page_create(manager, "reg", &page) == uim_OK);
+        memset(&desc, 0, sizeof(desc));
+        desc.stable_key = "num";
+        desc.page_id = page;
+        CHECK(uim_node_create(manager, &desc, &node) == uim_OK);
+
+        rc = uim_component_instance_attach_registered(manager, registry, node,
+                                                    uim_COMPONENT_NUMERIC_FIELD, &inst);
+        CHECK(rc == uim_OK);
+        CHECK(inst != uim_COMPONENT_INSTANCE_INVALID);
+
+        /* Defaults from the descriptor are materialized on attach. */
+        CHECK(uim_component_instance_get_property(manager, inst, uim_PROPERTY_VALUE, &got) == uim_OK);
+        CHECK(got.type == uim_VALUE_FLOAT64 && got.as.real == 0.0);
+        CHECK(uim_component_instance_get_property(manager, inst, uim_PROPERTY_MIN, &got) == uim_OK);
+        CHECK(got.as.real == 0.0);
+        CHECK(uim_component_instance_get_property(manager, inst, uim_PROPERTY_MAX, &got) == uim_OK);
+        CHECK(got.as.real == 100.0);
+        CHECK(uim_component_instance_get_property(manager, inst, uim_PROPERTY_STEP, &got) == uim_OK);
+        CHECK(got.as.real == 1.0);
+        CHECK(uim_component_instance_get_property(manager, inst, uim_PROPERTY_PRECISION, &got) == uim_OK);
+        CHECK(got.type == uim_VALUE_INT64 && got.as.integer == 2);
+
+        /* Valid write: value 42 within [0, 100]. */
+        CHECK(uim_component_instance_set_property_checked(manager, registry, inst,
+                uim_PROPERTY_VALUE, uim_value_float(42.0)) == uim_OK);
+        CHECK(uim_component_instance_get_property(manager, inst, uim_PROPERTY_VALUE, &got) == uim_OK);
+        CHECK(got.as.real == 42.0);
+
+        /* Reject: min > max. */
+        CHECK(uim_component_instance_set_property_checked(manager, registry, inst,
+                uim_PROPERTY_MIN, uim_value_float(120.0)) == uim_ERR_RANGE);
+        /* Reject: non-positive step. */
+        CHECK(uim_component_instance_set_property_checked(manager, registry, inst,
+                uim_PROPERTY_STEP, uim_value_float(0.0)) == uim_ERR_RANGE);
+        /* Reject: value above max. */
+        CHECK(uim_component_instance_set_property_checked(manager, registry, inst,
+                uim_PROPERTY_VALUE, uim_value_float(120.0)) == uim_ERR_RANGE);
+        /* Reject: negative precision. */
+        CHECK(uim_component_instance_set_property_checked(manager, registry, inst,
+                uim_PROPERTY_PRECISION, uim_value_int(-1)) == uim_ERR_RANGE);
+
+        /* Stepper attaches cleanly with its own defaults (precision 0). */
+        CHECK(uim_component_instance_attach_registered(manager, registry, node,
+                uim_COMPONENT_STEPPER, &inst2) == uim_OK);
+        CHECK(uim_component_instance_get_property(manager, inst2, uim_PROPERTY_PRECISION, &got) == uim_OK);
+        CHECK(got.as.integer == 0);
+
+        uim_component_manager_destroy(manager);
     }
 
     if (failures == 0) printf("UIM component registry contract: ALL PASS (%zu types)\n",

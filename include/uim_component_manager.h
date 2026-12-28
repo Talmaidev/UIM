@@ -34,6 +34,10 @@ typedef uint32_t uim_PropertyId;
 #define uim_BINDING_INVALID ((uim_BindingId)0)
 #define uim_ACTION_INVALID ((uim_ActionId)0)
 
+/* Persisted node string fields (style_token / action_binding) max length,
+ * excluding the NUL terminator. 持久化节点字符串字段长度上限（不含结束符）。 */
+#define UIM_NODE_STRING_CAP 96u
+
 typedef enum uim_ValueType { uim_VALUE_NONE=0, uim_VALUE_BOOL, uim_VALUE_INT64, uim_VALUE_FLOAT64, uim_VALUE_STRING } uim_ValueType;
 typedef struct uim_Value {
     uim_ValueType type;
@@ -87,6 +91,15 @@ typedef struct uim_NodeDesc {
      * The fields are appended so existing zero-initialized 2D callers are unchanged. */
     uim_Space space;
     uim_Transform3 transform;
+    /* Persisted neutral strings: style token reference and Action binding string.
+     * NULL/empty means absent; copied by the manager. 持久化中性字符串：样式令牌
+     * 引用与 Action 绑定字符串，空/NULL 表示无，由管理器复制。 */
+    const char *style_token;
+    const char *action_binding;
+    /* Live runtime handle of the binding bound to this node (0 = none). It is a
+     * borrowed runtime identity; the binding definition itself is persisted by
+     * the document/project layer, and re-linked after restore. */
+    uim_BindingId binding_id;
 } uim_NodeDesc;
 typedef struct uim_NodeInfo {
     const char *stable_key; /* borrowed until node mutation/destruction */
@@ -95,6 +108,10 @@ typedef struct uim_NodeInfo {
     uim_BindingId binding_id; const void *component_config; size_t component_config_size;
     uim_Space space;
     uim_Transform3 transform;
+    /* Borrowed views of the persisted neutral strings; empty when absent.
+     * 持久化中性字符串的借用视图，无内容时为空串。 */
+    const char *style_token;
+    const char *action_binding;
 } uim_NodeInfo;
 typedef struct uim_SettingState { uim_Value initial, committed, pending; bool dirty; uint64_t revision; } uim_SettingState;
 typedef enum uim_EventType { uim_EVENT_NONE=0, uim_EVENT_USER_VALUE_CHANGED, uim_EVENT_ACTION } uim_EventType;
@@ -141,6 +158,15 @@ uim_Result uim_node_set_enabled(UIM_ComponentManager *manager, uim_NodeId node_i
 uim_Result uim_node_set_z_order(UIM_ComponentManager *manager, uim_NodeId node_id, int32_t z_order);
 uim_Result uim_node_set_action_id(UIM_ComponentManager *manager, uim_NodeId node_id, uim_ActionId action_id);
 uim_Result uim_node_set_child_order(UIM_ComponentManager *manager, uim_NodeId node_id, uint32_t child_order);
+/* Persisted neutral strings: style token reference and Action binding string.
+ * NULL/empty clears the field; length over UIM_NODE_STRING_CAP returns ARGUMENT.
+ * 持久化中性字符串：NULL/空串清除；超长（>UIM_NODE_STRING_CAP）返回 ARGUMENT。 */
+uim_Result uim_node_set_style_token(UIM_ComponentManager *manager, uim_NodeId node_id, const char *style_token);
+uim_Result uim_node_get_style_token(const UIM_ComponentManager *manager, uim_NodeId node_id, const char **out_style_token);
+uim_Result uim_node_set_action_binding(UIM_ComponentManager *manager, uim_NodeId node_id, const char *action_binding);
+uim_Result uim_node_get_action_binding(const UIM_ComponentManager *manager, uim_NodeId node_id, const char **out_action_binding);
+/* Attach a restored/existing binding to a node by its runtime handle (0 clears). */
+uim_Result uim_node_set_binding(UIM_ComponentManager *manager, uim_NodeId node_id, uim_BindingId binding_id);
 uim_Result uim_node_set_component_config(UIM_ComponentManager *manager, uim_NodeId node_id, const void *data, size_t size);
 
 uim_Result uim_binding_create(UIM_ComponentManager *manager, const uim_BindingDesc *desc, uim_BindingId *out_binding_id);
@@ -219,6 +245,11 @@ uim_Result uim_component_instance_get_property(const UIM_ComponentManager *manag
                                                uim_ComponentInstanceId instance_id,
                                                uim_PropertyId property_id,
                                                uim_Value *out_value);
+/* Remove the instance override for one property; idempotent (NOT_FOUND if the
+ * property is not overridden). Query then falls back to the builtin default. */
+uim_Result uim_component_instance_clear_property(UIM_ComponentManager *manager,
+                                                  uim_ComponentInstanceId instance_id,
+                                                  uim_PropertyId property_id);
 /* Property enumeration for serialization and diagnostics. Values are borrowed
  * until the same instance is mutated or the receiver is destroyed. */
 uim_Result uim_component_instance_property_count(const UIM_ComponentManager *manager,

@@ -58,6 +58,41 @@ int main(void) {
     CHECK(zcsr_ui_page_manager_create(&pm, "overflow") == ZCSR_SETTING_PAGE_INVALID,
           "capacity reject");
 
+    /* ---------- Owned keys: caller buffer may be overwritten/released ---------- */
+    zcsr_ui_page_manager_init(&pm);
+    {
+        char buf[32];
+        char long_key[ZCSR_SETTING_PAGE_KEY_CAP + 8];
+        zcsr_setting_page_id id;
+        snprintf(buf, sizeof(buf), "owned.key");
+        id = zcsr_ui_page_manager_create(&pm, buf);
+        CHECK(id != ZCSR_SETTING_PAGE_INVALID, "create owned key");
+        /* Overwrite then wipe the caller buffer: find/key keep working. */
+        memset(buf, 'X', sizeof(buf) - 1u);
+        buf[sizeof(buf) - 1u] = '\0';
+        CHECK(zcsr_ui_page_manager_find(&pm, "owned.key", &found) == true,
+              "find after caller buffer overwritten");
+        CHECK(found == id, "find id after caller buffer overwritten");
+        CHECK(zcsr_ui_page_manager_key(&pm, id) != NULL &&
+              strcmp(zcsr_ui_page_manager_key(&pm, id), "owned.key") == 0,
+              "owned key copy survives caller overwrite");
+        memset(buf, 0, sizeof(buf));
+        CHECK(zcsr_ui_page_manager_find(&pm, "owned.key", &found) == true,
+              "find after caller buffer wiped");
+
+        /* Length boundary: capacity-1 chars accepted, capacity chars rejected (no truncation). */
+        memset(long_key, 'k', sizeof(long_key));
+        long_key[ZCSR_SETTING_PAGE_KEY_CAP - 1] = '\0';
+        CHECK(zcsr_ui_page_manager_create(&pm, long_key) != ZCSR_SETTING_PAGE_INVALID,
+              "max-length key accepted");
+        long_key[ZCSR_SETTING_PAGE_KEY_CAP - 1] = 'k';
+        long_key[ZCSR_SETTING_PAGE_KEY_CAP] = '\0';
+        CHECK(zcsr_ui_page_manager_create(&pm, long_key) == ZCSR_SETTING_PAGE_INVALID,
+              "overlong key rejected, not truncated");
+        CHECK(zcsr_ui_page_manager_find(&pm, long_key, &found) == false,
+              "overlong key not stored");
+    }
+
     if (failures) {
         printf("%d failure(s)\n", failures);
         return 1;

@@ -1,0 +1,6 @@
+UIRJ 3
+name "demo"
+entry "settings"
+page 2 "settings"
+node "root" "" 1 10 20 300 200 0 0 0 0 0 0 1 1 1 1 1 0 0 0 0 0 1 1 0 0 0 - 0
+node "video.dpi.sensitivity" "root" 2 20 60 260 32 0 0 0 0 0 0 1 1 1 1 1 0 0 0 0 0 1 1 0 12 0 0 - 0

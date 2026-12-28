@@ -31,8 +31,8 @@ This README uses these words with exactly one meaning:
 | `zcsr_uim_component` | Smallest essential core mainstream component manager: component registry, component instance, lifecycle, properties, built-in basic geometry presets, plus the pure-value input modules (input scale, editable text, GameDPI multiplier, selection). It defines no page/node document API and has no unresolved page/node references. | `uim_component_manager.h`, `uim_component_manager_lifecycle.h`, `uim_component_registry.h`, `uim_geometry_presets.h`, `uim_input_scale.h`, `uim_text_input.h`, `uim_game_dpi.h`, `uim_selection.h` |
 | `zcsr_uim_document` | UI page/node document, layout, persistence, presets and document-facing runtime queries. It links `zcsr_uim_component`. | `uim_component_manager.h` (page/node section), `uim_component_manager_presets.h`, `uim_component_runtime.h` |
 | `zcsr_uim_project` | `.uireproj`/`.uiproj` UI project and asset registry. It links the `zcsr_uim` facade. | `uim_project.h`, `uim_asset_registry.h`, `uim_file_service.h` |
-| `zcsr_ui_page_manager` | Legacy target name. The canonical concept is **setting page container**: it creates, finds, destroys and shows/hides setting page instances. It is not a route stack and has no open/back/current. It does not own menu or component types. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/page_manager.h`, `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_game_settings.h` |
-| `zcsr_ui_menu` | Reusable menu component built only when `ZCSR_UIM_WITH_MENU` is on and the consumer provides the `zcsr_ui` target; it links the consumer's `zcsr_ui` and `zcsr_glrender`. Menu is not a setting page and the page manager never calls it. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_menu.h` |
+| `zcsr_ui_page_manager` | Legacy target name. The canonical concept is **setting page container**: it creates, finds, destroys and shows/hides setting page instances. It is not a route stack and has no open/back/current. It does not own menu or component types. The settings page is the document-driven v2 implementation (`ui_settings_v2.h`). | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/page_manager.h`, `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_settings_v2.h` |
+| `zcsr_ui_menu` | Reusable menu component built only when `ZCSR_UIM_WITH_MENU` is on and the consumer provides the `zcsr_ui` target. Its interaction is a pure state machine; drawing goes through the UIM document (component manager / page) and the shared `zcsr_uim_page_view` Paint chain. Menu is not a setting page and the page manager never calls it. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_menu.h` |
 | `zcsr_uim_zcsr_bridge` | The only tested bridge that maps a UI document into the engine ZCSR_UI tree. Built only when the consumer provides the `zcsr_ui` target; it links `zcsr_uim`, `zcsr_ui` and the engine `zcsr_camera_3d_persp` target supplied by the consumer's engine build. | `integrations/zcsr/uim_zcsr_runtime_bridge.h` |
 | `zcsr_uim_page_view` | Shared UI document to ZCSR page renderer (`uim_page_view.c` + `uim_page_render.c`). Built only when the consumer provides the `zcsr_ui` target; it links `zcsr_uim`, the bridge, `zcsr_ui` and the consumer's `zcsr_glrender`. | `uim_page_view.h`, `uim_page_render.h` |
 
@@ -261,20 +261,19 @@ Standalone UIM CTest runs the core contract tests:
 - `uim_cpp_consumer_contract` (only when a C++ compiler is available)
 - `uim_cpp_consumer_cxx14_contract` (same condition)
 
-That standalone result does **not** cover settings-page keyboard behavior,
-settings overrides, or the ZCSR runtime bridge. Those tests are registered only
-when UIM is added to a consumer build that already provides the `zcsr_ui`
-target (for example `zcsr_runtime` or `zcsr_editor`):
+That standalone result does **not** cover the document-driven settings page
+rendering or the ZCSR runtime bridge. Those tests are registered only when UIM
+is added to a consumer build that already provides the `zcsr_ui` target (for
+example `zcsr_runtime` or `zcsr_editor`):
 
-- `game_settings_overrides`
-- `game_settings_keys`
+- `settings_v2`
+- `settings_baseline`
 - `uim_zcsr_runtime_bridge_e2e`
 
-`game_settings_keys` drives `zcsr_game_settings_handle_key()` with
-`ZCSR_KEY_*`, including Q/E tab switching, Up/Down, Enter/Space, Tab, Esc and
-W/S/A/D item movement. A standalone UIM CI result must not be treated as a
-settings-page keyboard gate. Runtime's shell-level settings routing test is
-registered separately in `zcsr_runtime` and requires
+`settings_baseline` aligns the v2 document-driven page against the frozen
+Golden snapshot (rows, kinds, defaults and button bounds); it never constructs
+or renders the retired self-drawn settings page. Runtime's shell-level settings
+routing test is registered separately in `zcsr_runtime` and requires
 `ZCSR_RUNTIME_WITH_SETTINGS_PAGE=ON`.
 
 ## Release 1.0 boundary
