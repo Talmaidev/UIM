@@ -146,6 +146,7 @@ static bool node_snapshot_capture(UIM_ComponentManager *manager, const uim_NodeI
     snap->layout = info->layout;
     snap->visible = info->visible;
     snap->enabled = info->enabled;
+    snap->locked = info->locked;
     snap->z_order = info->z_order;
     snap->action_id = info->action_id;
     snap->child_order = info->child_order;
@@ -205,6 +206,7 @@ static void node_snapshot_restore(UIM_ComponentManager *manager, const PageNodeS
     (void)uim_node_set_layout_constraints(manager, snap->id, snap->layout);
     (void)uim_node_set_visible(manager, snap->id, snap->visible);
     (void)uim_node_set_enabled(manager, snap->id, snap->enabled);
+    (void)uim_node_set_locked(manager, snap->id, snap->locked);
     (void)uim_node_set_z_order(manager, snap->id, snap->z_order);
     (void)uim_node_set_action_id(manager, snap->id, snap->action_id);
     (void)uim_node_set_child_order(manager, snap->id, snap->child_order);

@@ -480,6 +480,56 @@ static const uim_ComponentPropertyDesc k_stepper_props[] = {
              0u, uim_INSPECTOR_TEXT, 256u)
 };
 
+/* Composite visual controls. They keep the same property vocabulary so the
+ * Inspector, serialization and runtime patch protocol work unchanged. */
+static const uim_ComponentPropertyDesc k_progress_props[] = {
+    PROP_FLOAT(uim_PROPERTY_VALUE, "value", "Value", 50.0, 0u, uim_INSPECTOR_SLIDER, 0.0, 100.0, 0.1),
+    PROP_FLOAT(uim_PROPERTY_MIN, "min", "Min", 0.0, 0u, uim_INSPECTOR_NUMBER, -1.0e9, 1.0e9, 1.0),
+    PROP_FLOAT(uim_PROPERTY_MAX, "max", "Max", 100.0, 0u, uim_INSPECTOR_NUMBER, -1.0e9, 1.0e9, 1.0),
+    PROP_INT(uim_PROPERTY_VARIANT, "variant", "Variant", 0, 0u, uim_INSPECTOR_NUMBER, 0.0, 2.0, 1.0),
+    PROP_INT(uim_PROPERTY_COLOR, "color", "Color", 0xedededff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0),
+    PROP_INT(uim_PROPERTY_BACKGROUND, "background", "Background", 0x242424ff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0),
+    PROP_STR(uim_PROPERTY_TEXT, "text", "Label", "", 0u, uim_INSPECTOR_TEXT, 256u)
+};
+static const uim_ComponentPropertyDesc k_tabs_props[] = {
+    PROP_STR(uim_PROPERTY_TEXT, "text", "Tabs", "Tab 1|Tab 2|Tab 3", 0u, uim_INSPECTOR_TEXT, 1024u),
+    PROP_FLOAT(uim_PROPERTY_VALUE, "value", "Active", 0.0, 0u, uim_INSPECTOR_NUMBER, 0.0, 63.0, 1.0),
+    PROP_INT(uim_PROPERTY_VARIANT, "variant", "Variant", 1, 0u, uim_INSPECTOR_NUMBER, 0.0, 2.0, 1.0),
+    PROP_INT(uim_PROPERTY_COLOR, "color", "Color", 0xffffffff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0),
+    PROP_INT(uim_PROPERTY_BACKGROUND, "background", "Background", 0x0a0a0aff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0)
+};
+static const uim_ComponentPropertyDesc k_scrollbar_props[] = {
+    PROP_FLOAT(uim_PROPERTY_VALUE, "value", "Offset", 0.0, 0u, uim_INSPECTOR_SLIDER, 0.0, 100.0, 0.1),
+    PROP_FLOAT(uim_PROPERTY_MIN, "min", "Min", 0.0, 0u, uim_INSPECTOR_NUMBER, -1.0e9, 1.0e9, 1.0),
+    PROP_FLOAT(uim_PROPERTY_MAX, "max", "Max", 100.0, 0u, uim_INSPECTOR_NUMBER, -1.0e9, 1.0e9, 1.0),
+    PROP_INT(uim_PROPERTY_BACKGROUND, "background", "Background", 0x151515ff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0),
+    PROP_INT(uim_PROPERTY_COLOR, "color", "Color", 0x9a9a9aff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0)
+};
+static const uim_ComponentPropertyDesc k_badge_props[] = {
+    PROP_INT(uim_PROPERTY_VALUE, "value", "Count", 0, 0u, uim_INSPECTOR_NUMBER, 0.0, 99999.0, 1.0),
+    PROP_INT(uim_PROPERTY_COLOR, "color", "Text Color", 0xffffffff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0),
+    PROP_INT(uim_PROPERTY_BACKGROUND, "background", "Background", 0xef4444ff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0),
+    PROP_STR(uim_PROPERTY_TEXT, "text", "Text", "", 0u, uim_INSPECTOR_TEXT, 64u)
+};
+static const uim_ComponentPropertyDesc k_rich_text_props[] = {
+    PROP_STR(uim_PROPERTY_TEXT, "text", "Text", "Rich {c=#FFD166}text{/c}", 0u, uim_INSPECTOR_MULTILINE_TEXT, 4096u),
+    PROP_INT(uim_PROPERTY_COLOR, "color", "Base Color", 0xffffffff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0),
+    PROP_FLOAT(uim_PROPERTY_FONT_SIZE, "font_size", "Font Size", 14.0, 0u, uim_INSPECTOR_NUMBER, 6.0, 96.0, 1.0)
+};
+static const uim_ComponentPropertyDesc k_nine_slice_props[] = {
+    PROP_STR(uim_PROPERTY_ASSET, "asset", "Asset", "", 0u, uim_INSPECTOR_ASSET_PICKER, 2048u),
+    PROP_INT(uim_PROPERTY_COLOR, "color", "Tint", 0xffffffff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0),
+    PROP_INT(uim_PROPERTY_BORDER, "border", "Border", 12, 0u, uim_INSPECTOR_NUMBER, 0.0, 1024.0, 1.0)
+};
+static const uim_ComponentPropertyDesc k_dialog_props[] = {
+    PROP_STR(uim_PROPERTY_TEXT, "text", "Title", "Dialog", 0u, uim_INSPECTOR_TEXT, 1024u),
+    PROP_INT(uim_PROPERTY_BACKGROUND, "background", "Background", 0x0a0a0aff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0),
+    PROP_INT(uim_PROPERTY_COLOR, "color", "Color", 0xffffffff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0)
+};
+static const uim_ComponentPropertyDesc k_virtual_grid_props[] = {
+    PROP_INT(uim_PROPERTY_BACKGROUND, "background", "Background", 0x000000ff, 0u, uim_INSPECTOR_COLOR, 0.0, 4294967295.0, 1.0)
+};
+
 #define COMPONENT(id, key, name, category, flags, props) \
     { (uint32_t)sizeof(uim_ComponentTypeDesc), (id), 1u, (flags), (key), (name), (category), \
       (props), sizeof(props) / sizeof((props)[0]) }
@@ -516,7 +566,23 @@ static const uim_ComponentTypeDesc k_builtin_descs[] = {
     COMPONENT(uim_COMPONENT_NUMERIC_FIELD, "builtin.numeric_field", "Numeric Field", "Input",
               uim_COMPONENT_FLAG_VISUAL | uim_COMPONENT_FLAG_INTERACTIVE, k_numeric_field_props),
     COMPONENT(uim_COMPONENT_STEPPER, "builtin.stepper", "Stepper", "Input",
-              uim_COMPONENT_FLAG_VISUAL | uim_COMPONENT_FLAG_INTERACTIVE, k_stepper_props)
+              uim_COMPONENT_FLAG_VISUAL | uim_COMPONENT_FLAG_INTERACTIVE, k_stepper_props),
+    COMPONENT(uim_COMPONENT_PROGRESS, "builtin.progress", "Progress", "Feedback",
+              uim_COMPONENT_FLAG_VISUAL, k_progress_props),
+    COMPONENT(uim_COMPONENT_TABS, "builtin.tabs", "Tabs / Segmented", "Navigation",
+              uim_COMPONENT_FLAG_VISUAL | uim_COMPONENT_FLAG_INTERACTIVE, k_tabs_props),
+    COMPONENT(uim_COMPONENT_SCROLLBAR, "builtin.scrollbar", "Scrollbar", "Container",
+              uim_COMPONENT_FLAG_VISUAL | uim_COMPONENT_FLAG_INTERACTIVE, k_scrollbar_props),
+    COMPONENT(uim_COMPONENT_BADGE, "builtin.badge", "Badge", "Feedback",
+              uim_COMPONENT_FLAG_VISUAL, k_badge_props),
+    COMPONENT(uim_COMPONENT_RICH_TEXT, "builtin.rich_text", "Rich Text", "Text",
+              uim_COMPONENT_FLAG_VISUAL, k_rich_text_props),
+    COMPONENT(uim_COMPONENT_NINE_SLICE, "builtin.nine_slice", "9-Slice Frame", "Media",
+              uim_COMPONENT_FLAG_VISUAL, k_nine_slice_props),
+    COMPONENT(uim_COMPONENT_DIALOG, "builtin.dialog", "Dialog Panel", "Layout",
+              uim_COMPONENT_FLAG_CONTAINER | uim_COMPONENT_FLAG_VISUAL, k_dialog_props),
+    COMPONENT(uim_COMPONENT_VIRTUAL_GRID, "builtin.virtual_grid", "Virtual Grid", "Container",
+              uim_COMPONENT_FLAG_CONTAINER | uim_COMPONENT_FLAG_VISUAL, k_virtual_grid_props)
 };
 
 uim_Result uim_component_registry_register_builtins(uim_ComponentRegistry *registry) {

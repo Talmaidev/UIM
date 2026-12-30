@@ -37,6 +37,7 @@ typedef uint32_t uim_PropertyId;
 /* Persisted node string fields (style_token / action_binding) max length,
  * excluding the NUL terminator. 持久化节点字符串字段长度上限（不含结束符）。 */
 #define UIM_NODE_STRING_CAP 96u
+#define UIM_PAGE_NAME_CAP 96u
 
 typedef enum uim_ValueType { uim_VALUE_NONE=0, uim_VALUE_BOOL, uim_VALUE_INT64, uim_VALUE_FLOAT64, uim_VALUE_STRING } uim_ValueType;
 typedef struct uim_Value {
@@ -100,6 +101,10 @@ typedef struct uim_NodeDesc {
      * borrowed runtime identity; the binding definition itself is persisted by
      * the document/project layer, and re-linked after restore. */
     uim_BindingId binding_id;
+    /* Authoring lock: when true the editor forbids geometry/parent/property/
+     * delete mutations while selection, visibility and unlocking stay allowed.
+     * 节点锁定：禁止几何/父级/属性/删除修改，仍允许选择、显隐和解锁。 */
+    bool locked;
 } uim_NodeDesc;
 typedef struct uim_NodeInfo {
     const char *stable_key; /* borrowed until node mutation/destruction */
@@ -112,12 +117,13 @@ typedef struct uim_NodeInfo {
      * 持久化中性字符串的借用视图，无内容时为空串。 */
     const char *style_token;
     const char *action_binding;
+    bool locked;
 } uim_NodeInfo;
 typedef struct uim_SettingState { uim_Value initial, committed, pending; bool dirty; uint64_t revision; } uim_SettingState;
 typedef enum uim_EventType { uim_EVENT_NONE=0, uim_EVENT_USER_VALUE_CHANGED, uim_EVENT_ACTION } uim_EventType;
 typedef struct uim_Event { uim_EventType type; uim_NodeId node_id; uim_PropertyId property_id; uim_ActionId action_id; uim_Value value; uint64_t sequence; } uim_Event;
 
-typedef struct uim_LayoutNode { const char *stable_key; const char *parent_stable_key; uim_NodeId node_id; uim_NodeId parent_id; uim_Rect rect; uim_LayoutConstraints layout; bool visible; bool enabled; int32_t z_order; uint32_t child_order; } uim_LayoutNode;
+typedef struct uim_LayoutNode { const char *stable_key; const char *parent_stable_key; uim_NodeId node_id; uim_NodeId parent_id; uim_Rect rect; uim_LayoutConstraints layout; bool visible; bool enabled; int32_t z_order; uint32_t child_order; bool locked; } uim_LayoutNode;
 typedef struct uim_LayoutSnapshot { uim_PageId page_id; const uim_LayoutNode *nodes; size_t node_count; } uim_LayoutSnapshot;
 typedef struct uim_PresetEntry { uim_PropertyId property_id; uim_Value value; } uim_PresetEntry;
 typedef struct uim_PresetSnapshot { const uim_PresetEntry *entries; size_t entry_count; } uim_PresetSnapshot;
@@ -128,6 +134,10 @@ uim_Result uim_page_create(UIM_ComponentManager *manager, const char *key, uim_P
 uim_Result uim_page_destroy(UIM_ComponentManager *manager, uim_PageId page_id);
 uim_Result uim_page_find(const UIM_ComponentManager *manager, const char *key, uim_PageId *out_page_id);
 uim_Result uim_page_get_key(const UIM_ComponentManager *manager, uim_PageId page_id, const char **out_key);
+/* Persistent display name; defaults to the page key and never changes identity.
+ * 页面持久化显示名：默认等于稳定 key，改名不改变身份引用。 */
+uim_Result uim_page_set_name(UIM_ComponentManager *manager, uim_PageId page_id, const char *name);
+uim_Result uim_page_get_name(const UIM_ComponentManager *manager, uim_PageId page_id, const char **out_name);
 uim_Result uim_page_count(const UIM_ComponentManager *manager, size_t *out_count);
 uim_Result uim_page_get_at(const UIM_ComponentManager *manager, size_t index, uim_PageId *out_page_id);
 uim_Result uim_page_get_node_count(const UIM_ComponentManager *manager, uim_PageId page_id, size_t *out_count);
@@ -154,6 +164,8 @@ uim_Result uim_node_get_layout_constraints(const UIM_ComponentManager *manager, 
 /* Recalculate anchored nodes for a viewport size. Changes are prevalidated and applied atomically. */
 uim_Result uim_page_resolve_layout(UIM_ComponentManager *manager, uim_PageId page_id, float viewport_width, float viewport_height);
 uim_Result uim_node_set_visible(UIM_ComponentManager *manager, uim_NodeId node_id, bool visible);
+uim_Result uim_node_set_locked(UIM_ComponentManager *manager, uim_NodeId node_id, bool locked);
+uim_Result uim_node_get_locked(const UIM_ComponentManager *manager, uim_NodeId node_id, bool *out_locked);
 uim_Result uim_node_set_enabled(UIM_ComponentManager *manager, uim_NodeId node_id, bool enabled);
 uim_Result uim_node_set_z_order(UIM_ComponentManager *manager, uim_NodeId node_id, int32_t z_order);
 uim_Result uim_node_set_action_id(UIM_ComponentManager *manager, uim_NodeId node_id, uim_ActionId action_id);

@@ -227,6 +227,7 @@ void uim_runtime_session_destroy(UIM_RuntimeSession *session) {
     internal_session_clear_snapshots(session);
     if (session->owns_manager && session->manager != NULL)
         uim_component_manager_destroy(session->manager);
+    free(session->apply_scratch);
     free(session);
 }
 
@@ -363,6 +364,7 @@ uim_Result uim_runtime_session_instantiate_page(UIM_RuntimeSession *session, uim
         entry->constraints = info.layout;
         entry->visible = info.visible;
         entry->enabled = info.enabled;
+        entry->locked = info.locked;
         entry->z_order = info.z_order;
         entry->child_order = info.child_order;
     }
@@ -493,6 +495,7 @@ uim_Result internal_rebind_document(UIM_RuntimeSession *session,
         entry->constraints = info.layout;
         entry->visible = info.visible;
         entry->enabled = info.enabled;
+        entry->locked = info.locked;
         entry->z_order = info.z_order;
         entry->child_order = info.child_order;
     }

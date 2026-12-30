@@ -227,10 +227,13 @@ struct uim_LayoutDocument {
     char document_id[UIM_LAYOUT_ID_CAP];
     uint64_t layout_revision;
     char *page_ids[UIM_LAYOUT_MAX_PAGES];
+    char page_names[UIM_LAYOUT_MAX_PAGES][UIM_LAYOUT_ID_CAP];
     size_t page_count;
     uim_LayoutDocumentNode *nodes;
     size_t node_count;
     size_t node_cap;
+    uim_LayoutDocumentGuide guides[UIM_LAYOUT_MAX_GUIDES];
+    size_t guide_count;
     PassthroughList body;    /* lines outside the layout section, verbatim / 节外原文 */
     PassthroughList unknown; /* unrecognized layout-section lines, verbatim / 节内未知行 */
 };
@@ -288,6 +291,7 @@ static uim_Result copy_node(uim_LayoutDocumentNode *dst, const uim_LayoutDocumen
     dst->visible = src->visible;
     dst->z_order = src->z_order;
     dst->child_order = src->child_order;
+    dst->locked = src->locked;
     dst->meta_count = src->meta_count > UIM_LAYOUT_MAX_META ? UIM_LAYOUT_MAX_META : src->meta_count;
     for (i = 0u; i < dst->meta_count; ++i) {
         set_str(dst->meta[i].key, sizeof(dst->meta[i].key), src->meta[i].key);
@@ -346,15 +350,52 @@ size_t uim_layout_document_page_count(const uim_LayoutDocument *doc) {
     return doc ? doc->page_count : 0u;
 }
 
-uim_Result uim_layout_document_add_page(uim_LayoutDocument *doc, const char *page_id) {
+uim_Result uim_layout_document_add_page_named(uim_LayoutDocument *doc, const char *page_id,
+                                              const char *page_name) {
     char *copy;
+    size_t i, len;
     if (!doc || !page_id || !page_id[0]) return uim_ERR_ARGUMENT;
+    len = strlen(page_id);
+    if (len >= UIM_LAYOUT_ID_CAP) return uim_ERR_ARGUMENT;
+    if (page_name && page_name[0] && strlen(page_name) >= UIM_LAYOUT_ID_CAP)
+        return uim_ERR_ARGUMENT;
+    if (uim_layout_document_find_page(doc, page_id, &i) == uim_OK) {
+        if (page_name && page_name[0])
+            memcpy(doc->page_names[i], page_name, strlen(page_name) + 1u);
+        return uim_ERR_EXISTS;
+    }
     if (doc->page_count >= UIM_LAYOUT_MAX_PAGES) return uim_ERR_RANGE;
-    if (uim_layout_document_find_page(doc, page_id, NULL) == uim_OK) return uim_ERR_EXISTS;
     copy = xstrdup(page_id);
     if (!copy) return uim_ERR_NOMEM;
-    doc->page_ids[doc->page_count++] = copy;
+    doc->page_ids[doc->page_count] = copy;
+    memcpy(doc->page_names[doc->page_count],
+           (page_name && page_name[0]) ? page_name : page_id,
+           strlen((page_name && page_name[0]) ? page_name : page_id) + 1u);
+    ++doc->page_count;
     return uim_OK;
+}
+
+uim_Result uim_layout_document_add_page(uim_LayoutDocument *doc, const char *page_id) {
+    return uim_layout_document_add_page_named(doc, page_id, page_id);
+}
+
+uim_Result uim_layout_document_set_page_name(uim_LayoutDocument *doc, const char *page_id,
+                                             const char *page_name) {
+    size_t i;
+    const char *src;
+    if (!doc || !page_id) return uim_ERR_ARGUMENT;
+    if (uim_layout_document_find_page(doc, page_id, &i) != uim_OK) return uim_ERR_NOT_FOUND;
+    src = (page_name && page_name[0]) ? page_name : page_id;
+    if (strlen(src) >= UIM_LAYOUT_ID_CAP) return uim_ERR_ARGUMENT;
+    memcpy(doc->page_names[i], src, strlen(src) + 1u);
+    return uim_OK;
+}
+
+const char *uim_layout_document_get_page_name(const uim_LayoutDocument *doc, const char *page_id) {
+    size_t i;
+    if (!doc || !page_id) return NULL;
+    if (uim_layout_document_find_page(doc, page_id, &i) != uim_OK) return NULL;
+    return doc->page_names[i][0] ? doc->page_names[i] : doc->page_ids[i];
 }
 
 uim_Result uim_layout_document_find_page(const uim_LayoutDocument *doc, const char *page_id,
@@ -374,6 +415,32 @@ uim_Result uim_layout_document_find_page(const uim_LayoutDocument *doc, const ch
 
 size_t uim_layout_document_node_count(const uim_LayoutDocument *doc) {
     return doc ? doc->node_count : 0u;
+}
+
+size_t uim_layout_document_guide_count(const uim_LayoutDocument *doc) {
+    return doc ? doc->guide_count : 0u;
+}
+
+uim_Result uim_layout_document_get_guide(const uim_LayoutDocument *doc, size_t index,
+                                         uim_LayoutDocumentGuide *out_guide) {
+    if (!doc || !out_guide || index >= doc->guide_count) return uim_ERR_ARGUMENT;
+    *out_guide = doc->guides[index];
+    return uim_OK;
+}
+
+uim_Result uim_layout_document_set_guides(uim_LayoutDocument *doc,
+                                          const uim_LayoutDocumentGuide *guides, size_t count) {
+    size_t i;
+    if (!doc || (!guides && count != 0u) || count > UIM_LAYOUT_MAX_GUIDES)
+        return uim_ERR_ARGUMENT;
+    for (i = 0u; i < count; ++i) {
+        if (!isfinite(guides[i].position)) return uim_ERR_ARGUMENT;
+    }
+    if (count != 0u) memcpy(doc->guides, guides, count * sizeof(*guides));
+    if (count < UIM_LAYOUT_MAX_GUIDES)
+        memset(doc->guides + count, 0, (UIM_LAYOUT_MAX_GUIDES - count) * sizeof(*guides));
+    doc->guide_count = count;
+    return uim_OK;
 }
 
 uim_Result uim_layout_document_find_node(const uim_LayoutDocument *doc, const char *node_id,
@@ -661,9 +728,12 @@ static uim_Result encode_node_line(const uim_LayoutDocumentNode *node, char *out
     }
     append_quoted(q_meta, sizeof(q_meta), meta);
 
+    char tail[16];
+    tail[0] = '\0';
+    if (node->locked) snprintf(tail, sizeof(tail), " locked 1");
     n = snprintf(out, cap,
         "lnode %s %s %s %s %s visible %u z %d child %u action %s "
-        "rect %.9g %.9g %.9g %.9g anchors %u %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g meta %s\n",
+        "rect %.9g %.9g %.9g %.9g anchors %u %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g meta %s%s\n",
         q_node, q_page, q_parent, q_type, q_style,
         node->visible ? 1u : 0u, node->z_order, node->child_order, q_action,
         node->local_rect.x, node->local_rect.y, node->local_rect.width, node->local_rect.height,
@@ -672,7 +742,7 @@ static uim_Result encode_node_line(const uim_LayoutDocumentNode *node, char *out
         node->constraints.anchor_max_x, node->constraints.anchor_max_y,
         node->constraints.offset_left, node->constraints.offset_top,
         node->constraints.offset_right, node->constraints.offset_bottom,
-        q_meta);
+        q_meta, tail);
     return (n > 0 && (size_t)n < cap) ? uim_OK : uim_ERR_BUFFER;
 }
 
@@ -699,7 +769,17 @@ uim_Result uim_layout_document_encode_section(const uim_LayoutDocument *doc,
     for (i = 0u; i < doc->page_count; ++i) {
         char q[UIM_LAYOUT_ID_CAP + 2u];
         append_quoted(q, sizeof(q), doc->page_ids[i]);
-        fprintf(mem, "layout page %s\n", q);
+        if (doc->page_names[i][0] && strcmp(doc->page_names[i], doc->page_ids[i]) != 0) {
+            char q_name[UIM_LAYOUT_ID_CAP + 2u];
+            append_quoted(q_name, sizeof(q_name), doc->page_names[i]);
+            fprintf(mem, "layout page %s %s\n", q, q_name);
+        } else {
+            fprintf(mem, "layout page %s\n", q);
+        }
+    }
+    for (i = 0u; i < doc->guide_count; ++i) {
+        fprintf(mem, "layout guide %s %.9g\n",
+                doc->guides[i].vertical ? "v" : "h", (double)doc->guides[i].position);
     }
     for (i = 0u; i < doc->unknown.count; ++i) {
         fprintf(mem, "%s\n", doc->unknown.items[i]);
@@ -766,9 +846,9 @@ static bool split_meta(const char *meta, uim_LayoutDocumentNode *node) {
 
 static uim_Result decode_node_line(char **tokens, size_t count, uim_LayoutDocumentNode *node,
                                    DiagCollector *c, int32_t line_no) {
-    uint64_t visible = 0u, child_order = 0u, anchors_enabled = 0u;
+    uint64_t visible = 0u, child_order = 0u, anchors_enabled = 0u, locked = 0u;
     int64_t z_order = 0;
-    if (count != LAYOUT_NODE_TOKEN_COUNT) {
+    if (count != LAYOUT_NODE_TOKEN_COUNT && count != LAYOUT_NODE_TOKEN_COUNT + 2u) {
         collector_push(c, UIM_LAYER_SYNTAX, UIM_DIAG_ERROR, LSYNTAX_BAD_TOKEN,
                        "layout/node", "", "lnode line has wrong token count", "uirj",
                        true, line_no, UIM_FALLBACK_FORMAT);
@@ -813,10 +893,18 @@ static uim_Result decode_node_line(char **tokens, size_t count, uim_LayoutDocume
                        "uirj", true, line_no, UIM_FALLBACK_FORMAT);
         return uim_ERR_RANGE;
     }
+    if (count == LAYOUT_NODE_TOKEN_COUNT + 2u &&
+        (strcmp(tokens[31], "locked") != 0 || !parse_u64(tokens[32], &locked) || locked > 1u)) {
+        collector_push(c, UIM_LAYER_SYNTAX, UIM_DIAG_ERROR, LSYNTAX_BAD_TOKEN,
+                       "layout/node", node->node_id, "lnode locked field malformed",
+                       "uirj", true, line_no, UIM_FALLBACK_FORMAT);
+        return uim_ERR_RANGE;
+    }
     node->constraints.enabled = anchors_enabled != 0u;
     node->visible = visible != 0u;
     node->z_order = (int32_t)z_order;
     node->child_order = (uint32_t)child_order;
+    node->locked = locked != 0u;
     split_meta(tokens[30], node);
     return uim_OK;
 }
@@ -864,14 +952,17 @@ static uim_Result decode_section_line(char **tokens, size_t count, uim_LayoutDoc
         }
         if (strcmp(tokens[1], "page") == 0) {
             uim_Result r;
-            if (count != 3u) {
+            if (count != 3u && count != 4u) {
                 collector_push(c, UIM_LAYER_SCHEMA, UIM_DIAG_ERROR, LSCHEMA_BAD_TYPE,
                                "layout", "", "layout page line malformed", "uirj",
                                true, line_no, UIM_FALLBACK_FORMAT);
                 return uim_ERR_RANGE;
             }
-            r = uim_layout_document_add_page(doc, tokens[2]);
+            r = uim_layout_document_add_page_named(doc, tokens[2],
+                                                    count == 4u ? tokens[3] : tokens[2]);
             if (r == uim_ERR_EXISTS) {
+                if (count == 4u)
+                    (void)uim_layout_document_set_page_name(doc, tokens[2], tokens[3]);
                 collector_push(c, UIM_LAYER_SEMANTIC, UIM_DIAG_WARNING, LSEM_DUP_NODE,
                                "layout", tokens[2], "duplicate layout page", "uirj",
                                true, line_no, UIM_FALLBACK_CONTENT);
@@ -881,6 +972,23 @@ static uim_Result decode_section_line(char **tokens, size_t count, uim_LayoutDoc
                                true, line_no, UIM_FALLBACK_CONTENT);
                 return uim_ERR_RANGE;
             }
+            return uim_OK;
+        }
+        if (strcmp(tokens[1], "guide") == 0) {
+            float pos = 0.0f;
+            uim_LayoutDocumentGuide guide;
+            if (count != 4u ||
+                (strcmp(tokens[2], "v") != 0 && strcmp(tokens[2], "h") != 0) ||
+                !parse_float(tokens[3], &pos) || !isfinite(pos) ||
+                doc->guide_count >= UIM_LAYOUT_MAX_GUIDES) {
+                collector_push(c, UIM_LAYER_SYNTAX, UIM_DIAG_ERROR, LSYNTAX_BAD_TOKEN,
+                               "layout", "", "layout guide line malformed", "uirj",
+                               true, line_no, UIM_FALLBACK_FORMAT);
+                return uim_ERR_RANGE;
+            }
+            guide.vertical = strcmp(tokens[2], "v") == 0;
+            guide.position = pos;
+            doc->guides[doc->guide_count++] = guide;
             return uim_OK;
         }
     }

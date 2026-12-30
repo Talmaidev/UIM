@@ -217,9 +217,10 @@ endif()
 # where one header includes another (theme->color, scroll->layout,
 # text_layout->types + the engine's UTF-8 decoder).
 set(UIM_ATOMS types color layout theme text_layout scroll focus placement
-              format progress virtual_list anim tabs toast drag
-              button toggle slider dropdown stepper
-              numeric_field dialog menu tree tooltip property_row splitter)
+              format progress virtual_list virtual_grid anim motion_queue
+              tabs toast drag button toggle slider dropdown stepper
+              numeric_field dialog menu tree tooltip property_row splitter
+              rich_text nine_slice theme_external composites host_bridge flyout)
 set(UIM_ATOM_TARGETS)
 foreach(atom ${UIM_ATOMS})
   add_library(zcsr_uim_atom_${atom} INTERFACE)
@@ -238,6 +239,29 @@ target_link_libraries(zcsr_uim_atom_scroll INTERFACE zcsr_uim_atom_layout)
 target_link_libraries(zcsr_uim_atom_drag INTERFACE zcsr_uim_atom_layout)
 target_link_libraries(zcsr_uim_atom_property_row INTERFACE zcsr_uim_atom_layout)
 target_link_libraries(zcsr_uim_atom_splitter INTERFACE zcsr_uim_atom_layout)
+target_link_libraries(zcsr_uim_atom_rich_text INTERFACE zcsr_uim_atom_color)
+target_link_libraries(zcsr_uim_atom_theme_external INTERFACE zcsr_uim_atom_theme)
+target_link_libraries(zcsr_uim_atom_host_bridge INTERFACE zcsr_uim_atom_types)
+target_link_libraries(zcsr_uim_atom_composites INTERFACE
+    zcsr_uim_atom_button zcsr_uim_atom_dialog zcsr_uim_atom_focus
+    zcsr_uim_atom_progress zcsr_uim_atom_tabs zcsr_uim_atom_theme
+    zcsr_uim_atom_toast zcsr_uim_atom_tooltip zcsr_uim_atom_virtual_grid)
+# Header-only atoms call hypotf/fmodf/powf/floorf/ceilf/fabsf. On Unix these
+# live in libm; propagate libm through the atom targets so every consumer and
+# test gets it (MSVC and Apple's libSystem need no separate link item).
+if(UNIX AND NOT APPLE)
+  foreach(atom ${UIM_ATOMS})
+    target_link_libraries(zcsr_uim_atom_${atom} INTERFACE m)
+  endforeach()
+endif()
+
+# Sample template projects: ordinary UIM pages built through
+# the public document/component API; no engine/editor/genre code in UIM core.
+add_library(zcsr_uim_templates STATIC templates/uim_templates.c)
+target_include_directories(zcsr_uim_templates PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/templates>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_link_libraries(zcsr_uim_templates PUBLIC zcsr_uim_project zcsr_uim_atoms)
 if(ZCSR_ENGINE_INCLUDE)
   target_include_directories(zcsr_uim_atom_text_layout INTERFACE
       $<BUILD_INTERFACE:${ZCSR_ENGINE_INCLUDE}>)
@@ -350,6 +374,11 @@ add_test(NAME uim_runtime_session_contract COMMAND runtime_session_test)
 
 add_executable(edit_channel_test tests/test_edit_channel.c)
 target_include_directories(edit_channel_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(MSVC)
+  # Public envelope/ack/sync structs are sized for UIM_EDIT_MAX_NODES (512);
+  # the contract test deliberately keeps several full-size values on the stack.
+  target_link_options(edit_channel_test PRIVATE "/STACK:16777216")
+endif()
 target_link_libraries(edit_channel_test PRIVATE zcsr_uim_document)
 if(TARGET zcsr_ui_page_manager)
   target_link_libraries(edit_channel_test PRIVATE zcsr_ui_page_manager)
@@ -425,12 +454,23 @@ add_executable(atoms_stress_test tests/test_atoms_stress.c)
 target_link_libraries(atoms_stress_test PRIVATE zcsr_uim_atoms)
 add_test(NAME uim_atoms_stress_contract COMMAND atoms_stress_test)
 
-# Header-only atoms use hypotf/fmodf/powf/floorf/ceilf. On Unix these live in
-# libm; MSVC and Apple's libSystem resolve them without a separate link item.
-if(UNIX AND NOT APPLE)
-  target_link_libraries(atoms_test PRIVATE m)
-  target_link_libraries(atoms_stress_test PRIVATE m)
-endif()
+add_executable(composites_test tests/test_composites.c)
+target_link_libraries(composites_test PRIVATE zcsr_uim_atoms)
+add_test(NAME uim_composites_contract COMMAND composites_test)
+
+add_executable(flyout_test tests/test_flyout.c)
+target_link_libraries(flyout_test PRIVATE zcsr_uim_atoms)
+add_test(NAME uim_flyout_contract COMMAND flyout_test)
+
+add_executable(templates_test tests/test_templates.c)
+target_link_libraries(templates_test PRIVATE zcsr_uim_templates)
+add_test(NAME uim_templates_contract COMMAND templates_test)
+
+add_executable(host_bridge_test tests/test_host_bridge.c)
+target_link_libraries(host_bridge_test PRIVATE zcsr_uim_component zcsr_uim_atom_host_bridge)
+add_test(NAME uim_host_bridge_contract COMMAND host_bridge_test)
+
+# (libm is propagated by the atom INTERFACE targets above.)
 
 # C++ consumption contract: UIM is C17, but its public headers are included by
 # the editor's S1 C++ bridge. Build this only when UIM is the top-level project
@@ -520,6 +560,7 @@ set(ZCSR_UIM_TESTS
     uim_input_scale_contract uim_text_input_contract
     uim_game_dpi_contract
     uim_selection_contract uim_atoms_contract uim_atoms_stress_contract
+    uim_flyout_contract
     uim_value_model_contract uim_runtime_session_contract
     uim_edit_channel_contract uim_layout_document_contract
     uim_dpi_input_contract
@@ -575,6 +616,9 @@ if(TARGET zcsr_ui)
       target_link_libraries(${_pv_consumer} PRIVATE zcsr_uim_page_view)
     endif()
   endforeach()
+  add_executable(templates_paint_test tests/test_templates_paint.c)
+  target_link_libraries(templates_paint_test PRIVATE zcsr_uim_templates zcsr_uim_page_view)
+  add_test(NAME uim_templates_paint_contract COMMAND templates_paint_test)
   if(TARGET zcsr_ui_menu)
     target_link_libraries(zcsr_ui_menu PUBLIC zcsr_uim_page_view)
   endif()

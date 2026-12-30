@@ -46,6 +46,13 @@ extern "C" {
 #define UIM_LAYOUT_MAX_META 8u
 #define UIM_LAYOUT_MAX_PAGES 64u
 #define UIM_LAYOUT_MAX_NODES 4096u
+#define UIM_LAYOUT_MAX_GUIDES 32u
+
+/* Authoring guide line persisted with the layout document (vertical = X, else Y). */
+typedef struct uim_LayoutDocumentGuide {
+    bool vertical;
+    float position;
+} uim_LayoutDocumentGuide;
 
 /* Diagnostic codes. 诊断代码。 */
 #define UIM_DIAG_LSYNTAX_TRUNCATED    1001u
@@ -134,6 +141,7 @@ typedef struct uim_LayoutDocumentNode {
     char action_binding[UIM_LAYOUT_ID_CAP];    /* Action id string, "" = none / Action ID 字符串，空为无 */
     uim_LayoutMetaEntry meta[UIM_LAYOUT_MAX_META];
     uint32_t meta_count;
+    bool locked;                                /* authoring lock; persisted as optional `locked 1` / 编辑锁定 */
 } uim_LayoutDocumentNode;
 
 /* Optional host resolvers supplied by the runtime. A NULL callback means the
@@ -182,6 +190,13 @@ uim_Result uim_layout_document_set_document_id(uim_LayoutDocument *doc, const ch
 /* ---- Pages / 页面 ------------------------------------------------------ */
 size_t uim_layout_document_page_count(const uim_LayoutDocument *doc);
 uim_Result uim_layout_document_add_page(uim_LayoutDocument *doc, const char *page_id);
+/* Add/update a page with a persistent display name (defaults to page_id; the
+ * stable page_id used by nodes and identity references never changes). */
+uim_Result uim_layout_document_add_page_named(uim_LayoutDocument *doc, const char *page_id,
+                                              const char *page_name);
+uim_Result uim_layout_document_set_page_name(uim_LayoutDocument *doc, const char *page_id,
+                                             const char *page_name);
+const char *uim_layout_document_get_page_name(const uim_LayoutDocument *doc, const char *page_id);
 uim_Result uim_layout_document_find_page(const uim_LayoutDocument *doc, const char *page_id,
                                          size_t *out_index);
 
@@ -197,6 +212,13 @@ uim_Result uim_layout_document_find_node(const uim_LayoutDocument *doc, const ch
                                          size_t *out_index);
 uim_Result uim_layout_document_get_node(const uim_LayoutDocument *doc, size_t index,
                                         uim_LayoutDocumentNode *out_node);
+
+/* ---- Guides / 辅助线 ---------------------------------------------------- */
+size_t uim_layout_document_guide_count(const uim_LayoutDocument *doc);
+uim_Result uim_layout_document_get_guide(const uim_LayoutDocument *doc, size_t index,
+                                         uim_LayoutDocumentGuide *out_guide);
+uim_Result uim_layout_document_set_guides(uim_LayoutDocument *doc,
+                                          const uim_LayoutDocumentGuide *guides, size_t count);
 
 /* Retained unknown body lines (lines outside the layout section that the body
  * schema does not recognize), kept verbatim for the unified project round-trip.

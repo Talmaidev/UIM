@@ -226,8 +226,29 @@ static void test_theme(void) {
     CHECK(uim_theme_init(&t, uim_THEME_DARK, 2.0f, 16.0f) == uim_OK);
     CHECK(NEAR(t.fonts[uim_THEME_FONT_BODY], 32.0f));
     CHECK(NEAR(t.space[3], 32.0f) && NEAR(t.radius[uim_THEME_RADIUS_MD], 16.0f));
-    CHECK(NEAR(uim_theme_color(&t, uim_THEME_SURFACE).r, 0x1E / 255.0f));
+    /* Final ZCSR Dark palette: pure black main surface, no gray panel fills. */
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_SURFACE).r, 0.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_SURFACE_SUNKEN).r, 0.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_SURFACE_ELEVATED).r, 0x0A / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_HOVER).r, 0x15 / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_SELECTED).r, 0x24 / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_BORDER).r, 0x1E / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_BORDER_CONTROL).r, 0x4A / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_TEXT).r, 0xF2 / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_TEXT_MUTED).r, 0x9A / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_TEXT_DISABLED).r, 0x66 / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_ACCENT).r, 0xED / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_ON_ACCENT).r, 0x0A / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_FOCUS_RING).r, 1.0f));
     CHECK(uim_theme_init(&t, uim_THEME_LIGHT, 0.1f, 4.0f) == uim_ERR_RANGE);
+    /* Final ZCSR Light pair: white main surface, raised/hover/selected steps. */
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_SURFACE).r, 1.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_SURFACE_ELEVATED).r, 0xF7 / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_HOVER).r, 0xF0 / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_SELECTED).r, 0xE4 / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_BORDER).r, 0xDC / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_TEXT).r, 0x17 / 255.0f));
+    CHECK(NEAR(uim_theme_color(&t, uim_THEME_ACCENT).r, 0x1F / 255.0f));
     CHECK(NEAR(t.dpi_scale, 0.5f) && NEAR(t.base_font_px, 8.0f));
     CHECK(NEAR(uim_theme_space(&t, 99), 0.0f));
 }

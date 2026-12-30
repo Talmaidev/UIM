@@ -67,6 +67,24 @@ static inline uim_Rect uim_layout_inset(const uim_Rect *outer, uim_Insets insets
     return r;
 }
 
+/* Safe-area inset: notch/status/home-indicator margins in logical units.
+ * Negative insets are rejected; sub-zero result sizes are clamped to zero. */
+static inline uim_Result uim_layout_safe_area(const uim_Rect *viewport,
+                                              const uim_Insets *safe_insets,
+                                              uim_Rect *out) {
+    if (!viewport || !safe_insets || !out ||
+        !uim_layout__finite(viewport->x) || !uim_layout__finite(viewport->y) ||
+        !uim_layout__finite(viewport->width) || !uim_layout__finite(viewport->height) ||
+        viewport->width < 0.0f || viewport->height < 0.0f ||
+        !uim_layout__finite(safe_insets->left) || !uim_layout__finite(safe_insets->top) ||
+        !uim_layout__finite(safe_insets->right) || !uim_layout__finite(safe_insets->bottom) ||
+        safe_insets->left < 0.0f || safe_insets->top < 0.0f ||
+        safe_insets->right < 0.0f || safe_insets->bottom < 0.0f)
+        return uim_ERR_ARGUMENT;
+    *out = uim_layout_inset(viewport, *safe_insets);
+    return uim_OK;
+}
+
 /* Position one box inside a container. STRETCH fills the corresponding axis. */
 static inline uim_Result uim_layout_align(const uim_Rect *container,
                                           float width, float height,

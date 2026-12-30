@@ -216,7 +216,7 @@ static void dedup_store(UIM_RuntimeSession *session, const uim_Ack *ack) {
     /* Update an existing record if present. */
     for (i = 0u; i < UIM_EDIT_MAX_DEDUP; ++i) {
         if (session->dedup[i].occupied && session->dedup[i].command_id == ack->command_id) {
-            session->dedup[i].ack = *ack;
+            session->dedup[i].stored_ack = *ack;
             return;
         }
     }
@@ -234,7 +234,7 @@ static void dedup_store(UIM_RuntimeSession *session, const uim_Ack *ack) {
 
     session->dedup[oldest_slot].occupied = true;
     session->dedup[oldest_slot].command_id = ack->command_id;
-    session->dedup[oldest_slot].ack = *ack;
+    session->dedup[oldest_slot].stored_ack = *ack;
     session->dedup_evict[session->dedup_count++] = (uint32_t)oldest_slot;
 }
 
@@ -363,6 +363,7 @@ static void sync_entry_from_manager(UIM_RuntimeSession *session, UIM_InstanceEnt
         entry->constraints = info.layout;
         entry->visible = info.visible;
         entry->enabled = info.enabled;
+        entry->locked = info.locked;
         entry->z_order = info.z_order;
         entry->child_order = info.child_order;
     }
@@ -910,48 +911,74 @@ static uim_Result rollback_batch(UIM_RuntimeSession *session, UIM_ManagerSnapsho
     return uim_OK;
 }
 
+typedef struct ApplyScratch {
+    uim_Ack ack;
+    bool op_has_node[UIM_EDIT_MAX_OPS];
+    uim_NodeId op_node[UIM_EDIT_MAX_OPS];
+    BatchNode bnodes[UIM_EDIT_MAX_NODES * 2u];
+    size_t declared_page_idx[UIM_EDIT_MAX_OPS];
+    uim_PageId batch_page_id[UIM_EDIT_MAX_OPS];
+    size_t attach_idx[UIM_EDIT_MAX_OPS];
+    char removed_keys[UIM_EDIT_MAX_NODES][UIM_EDIT_ID_CAP];
+    char removed_pages[UIM_EDIT_MAX_NODES][UIM_EDIT_ID_CAP];
+    StagedNum staged[UIM_EDIT_MAX_NODES];
+    uim_PageId touched_pages[UIM_EDIT_MAX_OPS];
+    PreviewPair preview_new[UIM_EDIT_MAX_NODES];
+    UIM_InstanceEntry inst_snap[UIM_EDIT_MAX_NODES];
+    UIM_PreviewEntry previews_snap[UIM_EDIT_MAX_NODES];
+} ApplyScratch;
+
 /* Shared envelope application.
  *  record_dedup : store/replay dedup records (standalone path).
  *  validate_only: validate every op and stop before any mutation.
  *  defer_commit : frame-batch mode; never advances layout_revision and never
  *                 stores dedup records (the frame transaction finalizes).
- *  out_changed  : optional, whether formal state actually changed. */
+ *  out_changed  : optional, whether formal state actually changed.
+ *  The large working arrays live in a per-session heap scratch block so a
+ *  full-capacity document does not overflow the caller's stack. */
 static uim_Result apply_envelope(UIM_RuntimeSession *session, const uim_PatchEnvelope *envelope,
                                 uim_Ack *out_ack, bool record_dedup, bool validate_only,
                                 bool defer_commit, bool *out_changed) {
-    uim_Ack ack;
+    ApplyScratch *S;
     size_t i;
     bool any_changed = false;
-    bool op_has_node[UIM_EDIT_MAX_OPS];
-    uim_NodeId op_node[UIM_EDIT_MAX_OPS];
     size_t formal_count = 0u;
-    BatchNode bnodes[UIM_EDIT_MAX_NODES * 2u];
     size_t bnode_count = 0u;
-    size_t declared_page_idx[UIM_EDIT_MAX_OPS];
-    uim_PageId batch_page_id[UIM_EDIT_MAX_OPS];
     size_t declared_page_count = 0u;
-    size_t attach_idx[UIM_EDIT_MAX_OPS];
     size_t attach_node_count = 0u;
     size_t planned_add_count = 0u;
-    char removed_keys[UIM_EDIT_MAX_NODES][UIM_EDIT_ID_CAP];
     size_t removed_count = 0u;
-    char removed_pages[UIM_EDIT_MAX_NODES][UIM_EDIT_ID_CAP];
     size_t removed_page_count = 0u;
-    StagedNum staged[UIM_EDIT_MAX_NODES];
-    uim_PageId touched_pages[UIM_EDIT_MAX_OPS];
     size_t touched_page_count = 0u;
-    PreviewPair preview_new[UIM_EDIT_MAX_NODES];
     size_t preview_new_count = 0u;
     UIM_ManagerSnapshot *msnap = NULL;
-    UIM_InstanceEntry inst_snap[UIM_EDIT_MAX_NODES];
     size_t inst_count_snap = 0u;
     uim_SelectionSnapshot sel_snap;
     uim_PageId active_page_snap = uim_PAGE_INVALID;
     uint64_t rev_snap = 0u;
-    UIM_PreviewEntry previews_snap[UIM_EDIT_MAX_NODES];
     size_t preview_count_snap = 0u;
 
     if (session == NULL || envelope == NULL || out_ack == NULL) return uim_ERR_ARGUMENT;
+    S = (ApplyScratch *)session->apply_scratch;
+    if (S == NULL) {
+        S = (ApplyScratch *)calloc(1u, sizeof(*S));
+        if (S == NULL) return uim_ERR_NOMEM;
+        session->apply_scratch = S;
+    }
+#define ack (S->ack)
+#define op_has_node (S->op_has_node)
+#define op_node (S->op_node)
+#define bnodes (S->bnodes)
+#define declared_page_idx (S->declared_page_idx)
+#define batch_page_id (S->batch_page_id)
+#define attach_idx (S->attach_idx)
+#define removed_keys (S->removed_keys)
+#define removed_pages (S->removed_pages)
+#define staged (S->staged)
+#define touched_pages (S->touched_pages)
+#define preview_new (S->preview_new)
+#define inst_snap (S->inst_snap)
+#define previews_snap (S->previews_snap)
     memset(op_has_node, 0, sizeof(op_has_node));
     memset(op_node, 0, sizeof(op_node));
     memset(staged, 0, sizeof(staged));
@@ -1007,7 +1034,7 @@ static uim_Result apply_envelope(UIM_RuntimeSession *session, const uim_PatchEnv
     if (record_dedup) {
         UIM_DedupEntry *stored = dedup_find(session, envelope->command_id);
         if (stored != NULL) {
-            ack = stored->ack;
+            ack = stored->stored_ack;
             ack.dedup = true;
             *out_ack = ack;
             return uim_OK;
@@ -1053,10 +1080,28 @@ static uim_Result apply_envelope(UIM_RuntimeSession *session, const uim_PatchEnv
         bool pending_attach = declared_node_has(envelope, attach_idx, attach_node_count,
                                                 op->node_id);
 
-        if (op->op < uim_PATCH_OP_SET_CONSTRAINT || op->op > uim_PATCH_OP_CLEAR_COMPONENT_PROPERTY)
+        if (op->op < uim_PATCH_OP_SET_CONSTRAINT || op->op > uim_PATCH_OP_SET_PAGE_NAME)
             ACK_REJECT_NOW(uim_EDIT_ERR_VALIDATION_FAILED, "unknown op type");
 
         switch (op->op) {
+            case uim_PATCH_OP_SET_PAGE_NAME: {
+                uim_PageId pg = uim_PAGE_INVALID;
+                if (op->node_id[0] == '\0')
+                    ACK_REJECT_NOW(uim_EDIT_ERR_VALIDATION_FAILED,
+                                   "set page name: empty page key");
+                if (strlen(op->page_name) >= UIM_PAGE_NAME_CAP)
+                    ACK_REJECT_NOW(uim_EDIT_ERR_VALIDATION_FAILED,
+                                   "set page name: name too long");
+                if (removed_key_has(removed_pages, removed_page_count, op->node_id))
+                    ACK_REJECT_NOW(uim_EDIT_ERR_VALIDATION_FAILED,
+                                   "set page name: page removed in batch");
+                if (session->manager == NULL ||
+                    uim_page_find(session->manager, op->node_id, &pg) != uim_OK ||
+                    pg == uim_PAGE_INVALID)
+                    ACK_REJECT_NOW(uim_EDIT_ERR_INVALID_TARGET,
+                                   "set page name: page not found");
+                break;
+            }
             case uim_PATCH_OP_ADD_PAGE: {
                 uim_PageId existing = uim_PAGE_INVALID;
                 if (op->page_name[0] == '\0')
@@ -1120,6 +1165,7 @@ static uim_Result apply_envelope(UIM_RuntimeSession *session, const uim_PatchEnv
             case uim_PATCH_OP_SET_CONSTRAINT:
             case uim_PATCH_OP_SET_STYLE_TOKEN:
             case uim_PATCH_OP_SET_VISIBILITY:
+            case uim_PATCH_OP_SET_LOCKED:
             case uim_PATCH_OP_REORDER:
             case uim_PATCH_OP_REBIND_ACTION:
             case uim_PATCH_OP_GESTURE_PREVIEW_OVERRIDE: {
@@ -1538,6 +1584,19 @@ static uim_Result apply_envelope(UIM_RuntimeSession *session, const uim_PatchEnv
                 entry->enabled = ai.enabled;
                 break;
             }
+            case uim_PATCH_OP_SET_LOCKED: {
+                uim_NodeInfo bi, ai;
+                if (entry == NULL || uim_node_get(session->manager, mgr, &bi) != uim_OK)
+                    ACK_ROLLBACK_REJECT(uim_EDIT_ERR_INVALID_TARGET,
+                                        "set locked: target missing");
+                if (uim_node_set_locked(session->manager, mgr, op->locked) != uim_OK ||
+                    uim_node_get(session->manager, mgr, &ai) != uim_OK)
+                    ACK_ROLLBACK_REJECT(uim_EDIT_ERR_VALIDATION_FAILED,
+                                        "set locked: manager rejected write");
+                changed_i = bi.locked != ai.locked;
+                entry->locked = ai.locked;
+                break;
+            }
             case uim_PATCH_OP_REORDER: {
                 uim_NodeInfo bi, ai;
                 if (entry == NULL || uim_node_get(session->manager, mgr, &bi) != uim_OK)
@@ -1607,6 +1666,7 @@ static uim_Result apply_envelope(UIM_RuntimeSession *session, const uim_PatchEnv
                 desc.enabled = op->enabled;
                 desc.z_order = op->z_order;
                 desc.child_order = op->child_order;
+                desc.locked = op->locked;
                 if (op->parent_id[0] != '\0') {
                     UIM_InstanceEntry *parent =
                         internal_instance_find_mut(session, op->parent_id);
@@ -1636,6 +1696,7 @@ static uim_Result apply_envelope(UIM_RuntimeSession *session, const uim_PatchEnv
                                         "add node: instance table full");
                 entry->visible = op->visible;
                 entry->enabled = op->enabled;
+                entry->locked = op->locked;
                 entry->z_order = op->z_order;
                 entry->child_order = op->child_order;
                 entry->rect = op->rect;
@@ -1834,6 +1895,24 @@ static uim_Result apply_envelope(UIM_RuntimeSession *session, const uim_PatchEnv
                 }
                 break;
             }
+            case uim_PATCH_OP_SET_PAGE_NAME: {
+                uim_PageId pg = uim_PAGE_INVALID;
+                const char *before = NULL, *after = NULL;
+                char before_copy[UIM_PAGE_NAME_CAP];
+                before_copy[0] = '\0';
+                if (uim_page_find(session->manager, op->node_id, &pg) != uim_OK ||
+                    pg == uim_PAGE_INVALID)
+                    ACK_ROLLBACK_REJECT(uim_EDIT_ERR_INVALID_TARGET,
+                                        "set page name: page not found");
+                if (uim_page_get_name(session->manager, pg, &before) == uim_OK && before)
+                    internal_copy_str(before_copy, sizeof(before_copy), before);
+                if (uim_page_set_name(session->manager, pg, op->page_name) != uim_OK ||
+                    uim_page_get_name(session->manager, pg, &after) != uim_OK || after == NULL)
+                    ACK_ROLLBACK_REJECT(uim_EDIT_ERR_VALIDATION_FAILED,
+                                        "set page name: manager rejected write");
+                changed_i = !node_str_equal(before_copy, after);
+                break;
+            }
             case uim_PATCH_OP_ADD_PAGE: {
                 uim_PageId page = uim_PAGE_INVALID;
                 size_t k;
@@ -2015,6 +2094,20 @@ static uim_Result apply_envelope(UIM_RuntimeSession *session, const uim_PatchEnv
 
 #undef ACK_REJECT_NOW
 #undef ACK_ROLLBACK_REJECT
+#undef ack
+#undef op_has_node
+#undef op_node
+#undef bnodes
+#undef declared_page_idx
+#undef batch_page_id
+#undef attach_idx
+#undef removed_keys
+#undef removed_pages
+#undef staged
+#undef touched_pages
+#undef preview_new
+#undef inst_snap
+#undef previews_snap
 }
 
 uim_Result uim_edit_apply_patch(struct UIM_RuntimeSession *session,
@@ -2029,7 +2122,7 @@ uim_Result uim_edit_query_command(const struct UIM_RuntimeSession *session,
     if (session == NULL || out_ack == NULL) return uim_ERR_ARGUMENT;
     stored = dedup_find((UIM_RuntimeSession *)session, command_id);
     if (stored == NULL) return uim_ERR_NOT_FOUND;
-    *out_ack = stored->ack;
+    *out_ack = stored->stored_ack;
     return uim_OK;
 }
 
@@ -2270,7 +2363,7 @@ uim_Result uim_runtime_session_flush_pending(UIM_RuntimeSession *session,
          * stays valid regardless of this frame's outcome. */
         stored = dedup_find(session, session->pending[i].command_id);
         if (stored != NULL) {
-            *dst = stored->ack;
+            *dst = stored->stored_ack;
             dst->dedup = true;
             replay_stored[i] = true;
             continue;
@@ -2724,6 +2817,7 @@ static uim_Result encode_envelope_payload(CodecWriter *w, const uim_PatchEnvelop
         r = w_str(w, op->style_token, sizeof(op->style_token)); if (r != uim_OK) return r;
         r = w_bool(w, op->visible); if (r != uim_OK) return r;
         r = w_bool(w, op->enabled); if (r != uim_OK) return r;
+        r = w_bool(w, op->locked); if (r != uim_OK) return r;
         r = w_i32(w, op->z_order); if (r != uim_OK) return r;
         r = w_u32(w, op->child_order); if (r != uim_OK) return r;
         r = w_str(w, op->action_binding, sizeof(op->action_binding)); if (r != uim_OK) return r;
@@ -2820,7 +2914,8 @@ uim_Result uim_edit_envelope_decode(const unsigned char *data, size_t size,
         if (!rd_f32(&r, &op->rect.x) || !rd_f32(&r, &op->rect.y) ||
             !rd_f32(&r, &op->rect.width) || !rd_f32(&r, &op->rect.height)) return uim_ERR_ARGUMENT;
         if (!rd_str(&r, op->style_token, sizeof(op->style_token))) return uim_ERR_ARGUMENT;
-        if (!rd_bool(&r, &op->visible) || !rd_bool(&r, &op->enabled)) return uim_ERR_ARGUMENT;
+        if (!rd_bool(&r, &op->visible) || !rd_bool(&r, &op->enabled) ||
+            !rd_bool(&r, &op->locked)) return uim_ERR_ARGUMENT;
         if (!rd_i32(&r, &op->z_order)) return uim_ERR_ARGUMENT;
         if (!rd_u32(&r, &op->child_order)) return uim_ERR_ARGUMENT;
         if (!rd_str(&r, op->action_binding, sizeof(op->action_binding))) return uim_ERR_ARGUMENT;

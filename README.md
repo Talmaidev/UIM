@@ -29,12 +29,13 @@ This README uses these words with exactly one meaning:
 | --- | --- | --- |
 | `zcsr_uim` | Compatibility **INTERFACE** target linking `zcsr_uim_component` and `zcsr_uim_document`. Existing consumers keep this target name. | Aggregate of the two rows below |
 | `zcsr_uim_component` | Smallest essential core mainstream component manager: component registry, component instance, lifecycle, properties, built-in basic geometry presets, plus the pure-value input modules (input scale, editable text, GameDPI multiplier, selection). It defines no page/node document API and has no unresolved page/node references. | `uim_component_manager.h`, `uim_component_manager_lifecycle.h`, `uim_component_registry.h`, `uim_geometry_presets.h`, `uim_input_scale.h`, `uim_text_input.h`, `uim_game_dpi.h`, `uim_selection.h` |
-| `zcsr_uim_document` | UI page/node document, layout, persistence, presets and document-facing runtime queries. It links `zcsr_uim_component`. | `uim_component_manager.h` (page/node section), `uim_component_manager_presets.h`, `uim_component_runtime.h` |
+| `zcsr_uim_document` | UI page/node document, layout document (`uim_layout_document`), persistence, presets, document-facing runtime queries, the per-document `UIM_RuntimeSession` (page instances, layout revision, bounds/clip, selection revision, pending patches, dedupe, run mode, authoring lock, input arbitration) and the history-free edit protocol (`uim_edit_channel`: Sync, patch envelope, revision CAS, gesture preview/commit/cancel, Ack, command_id dedupe). Links `zcsr_uim_component`. | `uim_component_manager.h` (page/node section), `uim_component_manager_presets.h`, `uim_component_runtime.h`, `uim_runtime_session.h`, `uim_edit_channel.h`, `uim_layout_document.h` |
 | `zcsr_uim_project` | `.uireproj`/`.uiproj` UI project and asset registry. It links the `zcsr_uim` facade. | `uim_project.h`, `uim_asset_registry.h`, `uim_file_service.h` |
-| `zcsr_ui_page_manager` | Legacy target name. The canonical concept is **setting page container**: it creates, finds, destroys and shows/hides setting page instances. It is not a route stack and has no open/back/current. It does not own menu or component types. The settings page is the document-driven v2 implementation (`ui_settings_v2.h`). | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/page_manager.h`, `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_settings_v2.h` |
+| `zcsr_ui_page_manager` | Legacy target name. The canonical concept is **setting page container** (also the always-on base dependency of the player/runtime): it creates, finds, destroys and shows/hides setting page instances with owned inline keys. It is not a route stack and has no open/back/current. It does not own menu or component types. The settings page is the document-driven v2 implementation (`ui_settings_v2.h`). | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/page_manager.h`, `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_settings_v2.h` |
 | `zcsr_ui_menu` | Reusable menu component built only when `ZCSR_UIM_WITH_MENU` is on and the consumer provides the `zcsr_ui` target. Its interaction is a pure state machine; drawing goes through the UIM document (component manager / page) and the shared `zcsr_uim_page_view` Paint chain. Menu is not a setting page and the page manager never calls it. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_menu.h` |
-| `zcsr_uim_zcsr_bridge` | The only tested bridge that maps a UI document into the engine ZCSR_UI tree. Built only when the consumer provides the `zcsr_ui` target; it links `zcsr_uim`, `zcsr_ui` and the engine `zcsr_camera_3d_persp` target supplied by the consumer's engine build. | `integrations/zcsr/uim_zcsr_runtime_bridge.h` |
-| `zcsr_uim_page_view` | Shared UI document to ZCSR page renderer (`uim_page_view.c` + `uim_page_render.c`). Built only when the consumer provides the `zcsr_ui` target; it links `zcsr_uim`, the bridge, `zcsr_ui` and the consumer's `zcsr_glrender`. | `uim_page_view.h`, `uim_page_render.h` |
+| `zcsr_uim_page_view` | Shared UI document → neutral Paint page renderer (`uim_page_view.c` + `uim_page_render.c`; `uim_page_render` is the single UIM → Paint translator, `UIPageView` is per-owner). Built only when the consumer provides the `zcsr_ui` target; links `zcsr_uim`, `zcsr_ui`, `zcsr_glrender` (and `zcsr_ui_paint` / `zcsr_font` / `zcsr_assets` when those targets exist). | `uim_page_view.h`, `uim_page_render.h` |
+| `zcsr_uim_atoms` | Header-only atom kit: layout (incl. safe-area inset), theme + external role mapping, progress/tabs/dialog/toast/virtual list/grid, motion queue, rich text spans, 9-slice, composites (widget state/cooldown/confirm/toast/table), and host bridge (IME composition + clipboard). Each atom is also its own `zcsr_uim_atom_<name>` INTERFACE target. | `include/uim_*.h` |
+| `zcsr_uim_templates` | sample projects (`uim_templates.c`): competitive 3D HUD/lobby/party/loadout/rank/settings/keybind (7 pages), anime open-world party/character/inventory/wish/events (6 pages), card board/collection/deck builder (3 pages). Ordinary UIM document/component content, bilingual EN/ZH and Dark/Light; no engine or genre code in UIM core. | `templates/uim_templates.h` |
 
 `zcsr_uim_component` and `zcsr_uim_document` have explicit source lists. Do not
 replace them with `file(GLOB src/*.c)`: the component archive must stay free of
@@ -45,22 +46,28 @@ page/node symbols, and the target boundary is guarded by
 API for source compatibility, but those symbols are compiled only into
 `zcsr_uim_document`. Do not add new page/node APIs to the component target.
 
-## ZCSR bridge behavior
+## ZCSR page view behavior
 
-`zcsr_uim_zcsr_bridge` and `zcsr_uim_page_view` are built only inside a consumer
-build that provides the engine `zcsr_ui` target; standalone UIM stays
-engine-independent.
+`zcsr_uim_page_view` is built only inside a consumer build that provides the
+engine `zcsr_ui` target; standalone UIM stays engine-independent. The former
+interactive widget bridge is retired together with the engine widget state
+machines.
 
-- The bridge maps UIM document instances to engine ZCSR_UI nodes; it owns no
-  window, renderer or GL context.
-- Engine create and render calls return a `ZCSR_Result`; a non-OK result
-  surfaces as a failed bridge sync or as `uipage_view_render` returning false
-  instead of being ignored.
-- Image bindings carry an optional source pixel size; an unknown size (0)
-  falls back to stretch, so aspect fit never guesses a missing aspect ratio.
-- Event and draw pool overflow is not silently discarded: the bridge and page
-  view leave the engine dropped-event and dropped-draw counters readable
-  through `zcsr_ui_get_dropped_events` and `zcsr_ui_get_dropped_draw`.
+- `uim_page_render` is the single UIM document → neutral Paint translator; the
+  engine consumes immutable draw data and owns only draw-only Paint primitives,
+  GL context, textures and fonts (no second widget state machine).
+- `UIPageView` is owned per consumer (editor / player): texture handle plus
+  fence retire queue, DPI applied once, font provider generation; there is no
+  static shared view.
+- Text measure/wrap/ellipsize goes through `uim_text_layout` and the engine
+  font advance callback; UIM does not rasterize glyphs or own an IME window.
+- Host-side IME preedit/commit/cancel and clipboard copy/cut/paste request
+  normalization live in the header-only `uim_host_bridge.h` over `uim_TextInput`;
+  the platform host owns the event pump and OS clipboard.
+- Template pages must translate through this same path: `templates_paint_test`
+  builds every template page at 1080p/1440p/4K, DPR 1.0/1.25/1.5, Dark/Light and
+  checks a non-empty, clip-balanced Paint buffer. Real GL window/ASAN acceptance
+  and OS 125%/150% desktop screenshots are tracked separately.
 
 ## Component and preset boundary
 
@@ -186,7 +193,8 @@ widths are unchanged; CJK is now counted per glyph instead of three bytes.
 ## C++ consumption
 
 UIM is a C17 library (`LANGUAGES C`), but its public headers are also consumed
-from C++ by the editor's thin S1 `imgui_c_bridge` translation layer. Two rules keep that safe:
+from C++ through the editor's single `imgui_c_bridge.cpp` translation layer (and
+other C++ hosts). Two rules keep that safe:
 
 - every public declaration sits inside `extern "C"`; a C++ caller links the
   same unmangled symbols as a C caller;
@@ -206,8 +214,8 @@ parent does not turn on `CXX` or require a C++ compiler.
 UIM is portable C17 maintained against the ZCSR maintenance baseline:
 Windows 10+, macOS 15+, Android 13+ (API 33+), Linux 2026 / SteamOS current
 PC baseline. UIM owns no window or renderer, so OS-specific support is supplied
-by the host. A standalone configure uses CMake 3.16; the bridge and page-view
-targets inherit the consumer's engine build requirements. Per-system backends,
+by the host. A standalone configure uses CMake 3.16; the page-view target
+inherits the consumer's engine build requirements. Per-system backends,
 dependencies, verification evidence and unverified items are recorded in the
 single engine repository matrix:
 `zero-coupling-signal-router/docs/PLATFORM_VERIFICATION.md`. This repository's
@@ -244,7 +252,7 @@ component target, not a setting page. `ZCSR_ENGINE_INCLUDE` points at the engine
 
 ## Test scope
 
-Standalone UIM CTest runs the core contract tests:
+UIM CTest runs the core contract tests:
 
 - `page_manager`
 - `component_registry_contract`
@@ -258,17 +266,23 @@ Standalone UIM CTest runs the core contract tests:
 - `uim_selection_contract`
 - `uim_atoms_contract`
 - `uim_atoms_stress_contract`
+- `uim_value_model_contract`
+- `uim_runtime_session_contract`
+- `uim_edit_channel_contract`
+- `uim_layout_document_contract`
+- `uim_dpi_input_contract`
+- `uim_golden_tests`
 - `uim_cpp_consumer_contract` (only when a C++ compiler is available)
 - `uim_cpp_consumer_cxx14_contract` (same condition)
 
 That standalone result does **not** cover the document-driven settings page
-rendering or the ZCSR runtime bridge. Those tests are registered only when UIM
-is added to a consumer build that already provides the `zcsr_ui` target (for
-example `zcsr_runtime` or `zcsr_editor`):
+rendering or consumer-only menu/page-view targets. Those tests are registered
+only when UIM is added to a consumer build that already provides the `zcsr_ui`
+target (for example `zcsr_runtime` or `zcsr_editor`):
 
-- `settings_v2`
-- `settings_baseline`
-- `uim_zcsr_runtime_bridge_e2e`
+- `settings_v2` (when `settings_v2_test` exists)
+- `settings_baseline` (when `settings_baseline_test` exists)
+- `menu` (when `menu_test` exists)
 
 `settings_baseline` aligns the v2 document-driven page against the frozen
 Golden snapshot (rows, kinds, defaults and button bounds); it never constructs

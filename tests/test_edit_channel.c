@@ -698,10 +698,10 @@ static void t_rev7_g2_preview_full(uim_PatchEnvelope *penv, uim_Ack *pack, uim_S
         CHECK(uim_edit_sync(sB2, NULL, &sync) == uim_OK);
         haB2 = find_node(&sync, "panel.a")->handle;
         revB2 = uim_runtime_session_layout_revision(sB2);
-        /* Fill the 128-entry preview table with distinct (gesture,node) pairs. */
+        /* Fill the preview table with distinct (gesture,node) pairs. */
         {
             uint64_t g;
-            for (g = 1u; g <= 128u; ++g) {
+            for (g = 1u; g <= (uint64_t)UIM_EDIT_MAX_NODES; ++g) {
                 fill_env(&env, sidB2, "doc-rev7-g2b", revB2, cmdB2++, g, tokB2, 1u);
                 memset(&env.operations[0], 0, sizeof(env.operations[0]));
                 env.operations[0].op = uim_PATCH_OP_GESTURE_PREVIEW_OVERRIDE;
@@ -711,7 +711,7 @@ static void t_rev7_g2_preview_full(uim_PatchEnvelope *penv, uim_Ack *pack, uim_S
                 CHECK(uim_edit_apply_patch(sB2, &env, &ack) == uim_OK);
                 CHECK(ack.status == uim_ACK_ACCEPTED && ack.preview);
             }
-            CHECK(sB2->preview_count == 128u);
+            CHECK(sB2->preview_count == UIM_EDIT_MAX_NODES);
         }
         /* Frame: [real visibility change, preview-only for a new gesture]. The
          * preview capacity rejects the second envelope -> first must not land. */
@@ -733,7 +733,7 @@ static void t_rev7_g2_preview_full(uim_PatchEnvelope *penv, uim_Ack *pack, uim_S
             CHECK(batch[0].status == uim_ACK_REJECTED);
             CHECK(batch[1].status == uim_ACK_REJECTED);
             CHECK(uim_runtime_session_layout_revision(sB2) == revB2);
-            CHECK(sB2->preview_count == 128u);
+            CHECK(sB2->preview_count == UIM_EDIT_MAX_NODES);
         }
         CHECK(uim_runtime_session_shutdown(sB2) == uim_OK);
         uim_runtime_session_destroy(sB2);
@@ -1300,11 +1300,11 @@ static void t_rev7_g4_preview(uim_PatchEnvelope *penv, uim_Ack *pack, uim_SyncRe
         haP = find_node(&sync, "panel.a")->handle;
         revP = uim_runtime_session_layout_revision(sP);
 
-        /* (a) Fill 128 preview slots, then [ADD_NODE atom.x, preview]: the
+        /* (a) Fill all preview slots, then [ADD_NODE atom.x, preview]: the
          * envelope is rejected, atom.x never exists, revision unchanged. */
         {
             uint64_t g;
-            for (g = 1u; g <= 128u; ++g) {
+            for (g = 1u; g <= (uint64_t)UIM_EDIT_MAX_NODES; ++g) {
                 fill_env(&env, sidP, "doc-rev7-g4", revP, cmdP++, g, tokP, 1u);
                 memset(&env.operations[0], 0, sizeof(env.operations[0]));
                 env.operations[0].op = uim_PATCH_OP_GESTURE_PREVIEW_OVERRIDE;
@@ -1314,7 +1314,7 @@ static void t_rev7_g4_preview(uim_PatchEnvelope *penv, uim_Ack *pack, uim_SyncRe
                 CHECK(uim_edit_apply_patch(sP, &env, &ack) == uim_OK);
                 CHECK(ack.status == uim_ACK_ACCEPTED && ack.preview);
             }
-            CHECK(sP->preview_count == 128u);
+            CHECK(sP->preview_count == UIM_EDIT_MAX_NODES);
             revP = uim_runtime_session_layout_revision(sP);
             fill_env(&env, sidP, "doc-rev7-g4", revP, cmdP++, 999u, tokP, 2u);
             memset(&env.operations[0], 0, sizeof(env.operations[0]));
@@ -1334,7 +1334,7 @@ static void t_rev7_g4_preview(uim_PatchEnvelope *penv, uim_Ack *pack, uim_SyncRe
             CHECK(uim_runtime_session_layout_revision(sP) == revP);
             CHECK(uim_edit_sync(sP, NULL, &sync) == uim_OK);
             CHECK(find_node(&sync, "atom.x") == NULL);
-            CHECK(sP->preview_count == 128u);
+            CHECK(sP->preview_count == UIM_EDIT_MAX_NODES);
         }
 
         /* (b) NaN / negative-size preview and invalid preview constraints
@@ -1360,7 +1360,7 @@ static void t_rev7_g4_preview(uim_PatchEnvelope *penv, uim_Ack *pack, uim_SyncRe
             env.operations[0].constraints.anchor_min_x = 2.0f;
             CHECK(uim_edit_apply_patch(sP, &env, &ack) == uim_OK);
             CHECK(ack.status == uim_ACK_REJECTED);
-            CHECK(sP->preview_count == 128u);
+            CHECK(sP->preview_count == UIM_EDIT_MAX_NODES);
         }
 
         CHECK(uim_runtime_session_shutdown(sP) == uim_OK);

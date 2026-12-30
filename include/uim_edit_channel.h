@@ -26,8 +26,8 @@ extern "C" {
 #define UIM_EDIT_TOKEN_CAP 64u
 #define UIM_EDIT_DIAG_CAP 256u
 #define UIM_EDIT_TYPE_CAP 32u
-#define UIM_EDIT_MAX_NODES 128u
-#define UIM_EDIT_MAX_BOUNDS 128u
+#define UIM_EDIT_MAX_NODES 512u
+#define UIM_EDIT_MAX_BOUNDS 512u
 /* Maximum formal operations carried in one patch envelope (single revision,
  * single history transaction). 单次信封内的形式操作上限（单 revision、单历史）。 */
 #define UIM_EDIT_MAX_OPS 512u
@@ -147,7 +147,11 @@ typedef enum uim_PatchOpType {
     uim_PATCH_OP_REMOVE_PAGE,
     /* Remove the instance override for one property; query falls back to the
      * builtin default. Idempotent. Targets instance_id or node_id + type. */
-    uim_PATCH_OP_CLEAR_COMPONENT_PROPERTY = 17
+    uim_PATCH_OP_CLEAR_COMPONENT_PROPERTY = 17,
+    /* Persistent node lock flag: forbids structural/geometry/property edits. */
+    uim_PATCH_OP_SET_LOCKED = 18,
+    /* Page display name: node_id = stable page key, page_name = new display name. */
+    uim_PATCH_OP_SET_PAGE_NAME = 19
 } uim_PatchOpType;
 
 typedef struct uim_PatchOp {
@@ -184,6 +188,7 @@ typedef struct uim_PatchOp {
     uim_BindingId binding_id;
     uint32_t component_config_size;
     uint8_t component_config[UIM_EDIT_CONFIG_CAP];
+    bool locked;
 } uim_PatchOp;
 
 typedef struct uim_PatchEnvelope {

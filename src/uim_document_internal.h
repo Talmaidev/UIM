@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef struct { uim_PageId id; char *key; } Page;
+typedef struct { uim_PageId id; char *key; char name[UIM_PAGE_NAME_CAP]; } Page;
 typedef struct { uim_NodeId id; uim_NodeDesc d; char *stable_key; char *style_token; char *action_binding; void *config; uim_BindingId binding; } Node;
 typedef struct { uim_PropertyId id; char *stable_key; uim_Value value; } Property;
 typedef struct { uim_BindingId id; uim_BindingDesc d; } Binding;

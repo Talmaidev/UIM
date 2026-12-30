@@ -4,6 +4,11 @@ Scope: components, pages, settings, tests. History stays in Git; source,
 components and technical docs are kept. Version 1.0.0 is internal; main is
 the canonical history with no release tag currently published.
 
+2026-12-29
+- sample templates in `templates/uim_templates.c`: competitive 3D (7 pages), anime open-world (6 pages), card (3 pages), EN/ZH + Dark/Light, public UIM API only; `templates_test` and `templates_paint_test` cover click/tick/motion plus UIM->Paint at 1080p/1440p/4K, DPR 1.0/1.25/1.5
+- atoms: virtual grid, motion queue, rich inline spans/keyword highlight, 9-slice geometry, external theme role mapping, widget composites, safe-area inset, host IME/clipboard bridge
+- Component registry/renderer: progress/tabs/scrollbar/badge/rich_text/nine_slice/dialog/virtual_grid builtins; radial cooldown, neutral accent tokens, clip pop balance, asset-free 9-slice fallback
+
 2026-12-22
 - comments: pair bridge, document and geometry-preset comments; comments only, with no token, identifier, string or API change
 - docs: clarify `native window surface` wording in the runtime host description; prose only, with no token or API change
@@ -110,3 +115,11 @@ the canonical history with no release tag currently published.
   extend tests/test_cpp_consumer.cpp to instantiate the new headers from C++
 - consumer-owned: color picker palette, docking workspace, drag-drop payload
   types, status-bar text slots
+
+2026-12-30
+- UIM_EDIT_MAX_NODES / UIM_EDIT_MAX_BOUNDS raised to 512 so template documents (up to 194 nodes across pages) fit the edit session and pass editor reload pre-flight
+- patch-envelope scratch buffers moved to a per-session heap block to avoid 1 MB Windows stack overflow at the new capacity; edit-channel test gets a larger test-only stack
+- template build functions honor lang/theme_mode (Light template surface assertion added); clean-tree ASAN build passes atoms/edit_channel/runtime_session/templates/layout_document targets
+
+2026-12-30
+- Unix consumers of header-only atoms now inherit libm through zcsr_uim_atom_* INTERFACE targets (fixes composites and other atom test links on Linux)

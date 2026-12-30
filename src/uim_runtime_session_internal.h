@@ -41,6 +41,7 @@ typedef struct PageNodeSnapshot {
     uim_LayoutConstraints layout;
     bool visible;
     bool enabled;
+    bool locked;
     int32_t z_order;
     uim_ActionId action_id;
     uint32_t child_order;
@@ -66,6 +67,7 @@ typedef struct UIM_InstanceEntry {
     char style_token[UIM_EDIT_ID_CAP];
     bool visible;
     bool enabled;
+    bool locked;
     int32_t z_order;
     uint32_t child_order;
     char action_binding[UIM_EDIT_ID_CAP];
@@ -89,7 +91,7 @@ typedef struct UIM_PreviewEntry {
 typedef struct UIM_DedupEntry {
     bool occupied;
     uint64_t command_id;
-    uim_Ack ack;
+    uim_Ack stored_ack;
 } UIM_DedupEntry;
 
 typedef struct UIM_ActionEntry {
@@ -191,6 +193,8 @@ struct UIM_RuntimeSession {
 
     /* Authoritative root node for the currently bound document (rebind target). */
     uim_NodeId root_node;
+    /* Editor-owned scratch block for one full-capacity patch envelope (heap). */
+    void *apply_scratch;
 };
 
 /* ---------- Shared internal helpers -------- */

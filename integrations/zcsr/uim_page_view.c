@@ -12,6 +12,8 @@
  */
 #include "uim_page_view.h"
 #include "uim_text_layout.h"
+#include "uim_rich_text.h"
+#include "uim_nine_slice.h"
 
 #include "zcsr/ui_paint.h"
 #include "zcsr/gl_render.h"
@@ -51,6 +53,14 @@ typedef struct uim_glyph_metric {
 #define UIR_C_SCROLL_VIEW 0x0001000Au
 #define UIR_C_NUMERIC_FIELD 0x0001000Fu
 #define UIR_C_STEPPER     0x00010010u
+#define UIR_C_PROGRESS    0x00010011u
+#define UIR_C_TABS        0x00010012u
+#define UIR_C_SCROLLBAR   0x00010013u
+#define UIR_C_BADGE       0x00010014u
+#define UIR_C_RICH_TEXT   0x00010015u
+#define UIR_C_NINE_SLICE  0x00010016u
+#define UIR_C_DIALOG      0x00010017u
+#define UIR_C_VIRTUAL_GRID 0x00010018u
 
 /* Property ids used by the editor registry (uim_component_registry.h). */
 #define UIR_PROP_TEXT       1u
@@ -65,6 +75,8 @@ typedef struct uim_glyph_metric {
 #define UIR_PROP_MAX        20u
 #define UIR_PROP_STEP       21u
 #define UIR_PROP_PRECISION  22u
+#define UIR_PROP_VARIANT    24u
+#define UIR_PROP_BORDER     25u
 
 typedef struct UIPageResource {
     char path[UIPAGE_ASSET_PATH_CAP];
@@ -111,6 +123,9 @@ static bool is_visual_type(uint32_t type) {
         case UIR_C_DROPDOWN: case UIR_C_LABEL: case UIR_C_SEPARATOR: case UIR_C_IMAGE:
         case UIR_C_TEXT_INPUT: case UIR_C_SCROLL_VIEW:
         case UIR_C_NUMERIC_FIELD: case UIR_C_STEPPER:
+        case UIR_C_PROGRESS: case UIR_C_TABS: case UIR_C_SCROLLBAR:
+        case UIR_C_BADGE: case UIR_C_RICH_TEXT: case UIR_C_NINE_SLICE:
+        case UIR_C_DIALOG: case UIR_C_VIRTUAL_GRID:
             return true;
         default:
             return false;
@@ -413,6 +428,50 @@ static void append_text(TranslateCtx* ctx, const ZCSR_Rect* rect,
     (void)zcsr_paint_append_text(ctx->paint, rect, &run);
 }
 
+static ZCSR_Color color_from_uim(uim_Color c) {
+    ZCSR_Color out;
+    out.r = c.r; out.g = c.g; out.b = c.b; out.a = c.a;
+    return out;
+}
+
+/* Append inline rich spans as consecutive left-aligned text runs. */
+static void append_rich_text(TranslateCtx* ctx, const ZCSR_Rect* rect,
+                             const char* source, size_t source_bytes,
+                             ZCSR_Color base_color, double font_size,
+                             ZCSR_Alignment align) {
+    char plain[768];
+    uim_TextSpan spans[UIM_RICH_MAX_SPANS];
+    size_t plain_len = 0u, span_count = 0u, i;
+    float total_w = 0.0f, cursor_x = rect->x;
+    uim_Color base;
+    if (source == NULL || source_bytes == 0u) return;
+    base.r = base_color.r; base.g = base_color.g; base.b = base_color.b; base.a = base_color.a;
+    if (uim_rich_parse(source, source_bytes, base, plain, sizeof(plain), &plain_len,
+                       spans, UIM_RICH_MAX_SPANS, &span_count) != uim_OK)
+        return;
+    for (i = 0u; i < span_count; ++i) {
+        size_t len = spans[i].end - spans[i].start;
+        float w = 0.0f;
+        if (uim_text_measure(plain + spans[i].start, len, text_advance, ctx->view, &w) == uim_OK)
+            total_w += w + kerning_sum(ctx->view, plain + spans[i].start, len);
+    }
+    if (align == ZCSR_ALIGN_CENTER) cursor_x = rect->x + (rect->width - total_w) * 0.5f;
+    else if (align == ZCSR_ALIGN_END) cursor_x = rect->x + rect->width - total_w;
+    for (i = 0u; i < span_count; ++i) {
+        size_t len = spans[i].end - spans[i].start;
+        float w = 0.0f;
+        ZCSR_Rect sub = *rect;
+        (void)uim_text_measure(plain + spans[i].start, len, text_advance, ctx->view, &w);
+        w += kerning_sum(ctx->view, plain + spans[i].start, len);
+        if (w <= 0.0f) w = 1.0f;
+        sub.x = cursor_x;
+        sub.width = w;
+        append_text(ctx, &sub, plain + spans[i].start, len,
+                    color_from_uim(spans[i].color), font_size, ZCSR_ALIGN_START);
+        cursor_x += w;
+    }
+}
+
 static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) {
     uim_NodeInfo info;
     uim_ComponentInstanceId instance = uim_COMPONENT_INSTANCE_INVALID;
@@ -428,6 +487,8 @@ static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) 
     double value = 100.0;
     double vmin = 0.0, vmax = 100.0, vstep = 1.0;
     double vprecision = 1.0;
+    int64_t variant = 0;
+    int64_t border = 12;
     double font_size = UIPAGE_DEFAULT_FONT_SIZE;
     ZCSR_Alignment align = ZCSR_ALIGN_START;
     char num_buf[32];
@@ -451,8 +512,11 @@ static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) 
     (void)prop_real(ctx->manager, instance, UIR_PROP_MAX, &vmax);
     (void)prop_real(ctx->manager, instance, UIR_PROP_STEP, &vstep);
     (void)prop_real(ctx->manager, instance, UIR_PROP_PRECISION, &vprecision);
+    (void)prop_int64(ctx->manager, instance, UIR_PROP_VARIANT, &variant);
+    (void)prop_int64(ctx->manager, instance, UIR_PROP_BORDER, &border);
     (void)prop_real(ctx->manager, instance, UIR_PROP_FONT_SIZE, &font_size);
     align = prop_align(ctx->manager, instance);
+    value_color = fg;   /* neutral accent from the control's text/color token */
 
     /* Clamp the numeric value to its declared [min, max] (defaults 0..100). */
     if (vmax < vmin) { double t = vmin; vmin = vmax; vmax = t; }
@@ -485,11 +549,13 @@ static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) 
         }
         case UIR_C_SLIDER: {
             ZCSR_Rect fill = rect;
+            double range = vmax - vmin;
+            double t = range > 0.0 ? (value - vmin) / range : 0.0;
             (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
                                               ZCSR_PAINT_BLEND_SOURCE_OVER);
-            if (value < 0.0) value = 0.0;
-            if (value > 100.0) value = 100.0;
-            fill.width = rect.width * (float)(value / 100.0);
+            if (t < 0.0) t = 0.0;
+            if (t > 1.0) t = 1.0;
+            fill.width = rect.width * (float)t;
             (void)zcsr_paint_append_fill_rect(ctx->paint, &fill, value_color,
                                               ZCSR_PAINT_BLEND_SOURCE_OVER);
             break;
@@ -579,6 +645,204 @@ static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) 
             (void)zcsr_paint_append_clip_push(ctx->paint, &rect);
             break;
         }
+        case UIR_C_PROGRESS: {
+            double range = vmax - vmin;
+            float t = range > 0.0 ? (float)((value - vmin) / range) : 0.0f;
+            if (t < 0.0f) t = 0.0f;
+            if (t > 1.0f) t = 1.0f;
+            if (variant == 1) {
+                /* Radial progress/cooldown ring using line segments. */
+                float cx = rect.x + rect.width * 0.5f;
+                float cy = rect.y + rect.height * 0.5f;
+                float radius = fminf(rect.width, rect.height) * 0.42f;
+                const int segs = 24;
+                int count = (int)((float)segs * t + 0.5f);
+                int k;
+                for (k = 0; k < count; ++k) {
+                    float a0 = -1.5707963f + (float)k * 6.2831853f / (float)segs;
+                    float a1 = -1.5707963f + (float)(k + 1) * 6.2831853f / (float)segs;
+                    zcsr_paint_point p0 = { cx + cosf(a0) * radius, cy + sinf(a0) * radius };
+                    zcsr_paint_point p1 = { cx + cosf(a1) * radius, cy + sinf(a1) * radius };
+                    (void)zcsr_paint_append_line(ctx->paint, &p0, &p1, 3.0f, value_color,
+                                                 ZCSR_PAINT_BLEND_SOURCE_OVER);
+                }
+            } else {
+                ZCSR_Rect fill = rect;
+                (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
+                                                  ZCSR_PAINT_BLEND_SOURCE_OVER);
+                fill.width = rect.width * t;
+                (void)zcsr_paint_append_fill_rect(ctx->paint, &fill, value_color,
+                                                  ZCSR_PAINT_BLEND_SOURCE_OVER);
+            }
+            if (text != NULL && text_bytes > 0u)
+                append_text(ctx, &rect, text, text_bytes, fg, font_size, ZCSR_ALIGN_CENTER);
+            break;
+        }
+        case UIR_C_TABS: {
+            const char* labels[16];
+            size_t lens[16];
+            size_t n = 0u, pos = 0u, start = 0u, i;
+            int active = (int)(value + 0.5);
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
+                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+            if (text != NULL) {
+                for (pos = 0u; pos <= text_bytes && n < 16u; ++pos) {
+                    if (pos == text_bytes || text[pos] == '|') {
+                        labels[n] = text + start;
+                        lens[n] = pos - start;
+                        ++n;
+                        start = pos + 1u;
+                    }
+                }
+            }
+            if (n > 0u) {
+                float seg_w = rect.width / (float)n;
+                if (active < 0) active = 0;
+                if ((size_t)active >= n) active = (int)n - 1;
+                for (i = 0u; i < n; ++i) {
+                    ZCSR_Rect seg = rect;
+                    ZCSR_Color seg_color = fg;
+                    seg.x = rect.x + (float)i * seg_w;
+                    seg.width = seg_w;
+                    if ((int)i == active) {
+                        ZCSR_Color hl = value_color;
+                        hl.a = 0.22f;
+                        (void)zcsr_paint_append_fill_rect(ctx->paint, &seg, hl,
+                                                          ZCSR_PAINT_BLEND_SOURCE_OVER);
+                        {
+                            ZCSR_Rect line = seg;
+                            line.y = rect.y + rect.height - 2.0f;
+                            line.height = 2.0f;
+                            (void)zcsr_paint_append_fill_rect(ctx->paint, &line, value_color,
+                                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+                        }
+                    }
+                    if (lens[i] > 0u)
+                        append_text(ctx, &seg, labels[i], lens[i], seg_color,
+                                    variant == 1 ? font_size * 0.9 : font_size,
+                                    ZCSR_ALIGN_CENTER);
+                }
+            }
+            break;
+        }
+        case UIR_C_SCROLLBAR: {
+            double range = vmax - vmin;
+            float t = range > 0.0 ? (float)((value - vmin) / range) : 0.0f;
+            ZCSR_Rect thumb = rect;
+            if (t < 0.0f) t = 0.0f;
+            if (t > 1.0f) t = 1.0f;
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
+                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+            if (variant == 1) {
+                thumb.width = fmaxf(rect.width * 0.35f, 8.0f);
+                thumb.x = rect.x + (rect.width - thumb.width) * t;
+            } else {
+                thumb.height = fmaxf(rect.height * 0.35f, 8.0f);
+                thumb.y = rect.y + (rect.height - thumb.height) * t;
+            }
+            (void)zcsr_paint_append_rounded_rect(ctx->paint, &thumb, 4.0f, value_color,
+                                                  ZCSR_PAINT_BLEND_SOURCE_OVER);
+            break;
+        }
+        case UIR_C_BADGE: {
+            if (text != NULL && text_bytes > 0u) {
+                (void)zcsr_paint_append_rounded_rect(ctx->paint, &rect,
+                                                      rect.height * 0.5f, bg,
+                                                      ZCSR_PAINT_BLEND_SOURCE_OVER);
+                append_text(ctx, &rect, text, text_bytes, fg, font_size, ZCSR_ALIGN_CENTER);
+            } else if (value > 0.0) {
+                float dot = fminf(rect.width, rect.height);
+                ZCSR_Rect r = rect;
+                r.x = rect.x + (rect.width - dot) * 0.5f;
+                r.y = rect.y + (rect.height - dot) * 0.5f;
+                r.width = dot; r.height = dot;
+                (void)zcsr_paint_append_rounded_rect(ctx->paint, &r, dot * 0.5f, bg,
+                                                      ZCSR_PAINT_BLEND_SOURCE_OVER);
+            }
+            break;
+        }
+        case UIR_C_RICH_TEXT: {
+            if (text != NULL)
+                append_rich_text(ctx, &rect, text, text_bytes, fg, font_size, align);
+            break;
+        }
+        case UIR_C_NINE_SLICE: {
+            UIPageResource* res = NULL;
+            uim_NineSlice ns;
+            int k;
+            if (asset != NULL && asset[0] != '\0')
+                res = resource_ensure(ctx->view, ctx->renderer, asset);
+            if (res == NULL) {
+                /* Asset-free fallback keeps the frame visible in template and
+                 * headless previews: neutral panel + border. */
+                (void)zcsr_paint_append_rounded_rect(ctx->paint, &rect, 8.0f, bg,
+                                                      ZCSR_PAINT_BLEND_SOURCE_OVER);
+                (void)zcsr_paint_append_stroke_rect(ctx->paint, &rect, 1.5f, fg,
+                                                    ZCSR_PAINT_BLEND_SOURCE_OVER);
+                if (text != NULL)
+                    append_text(ctx, &rect, text, text_bytes, fg, font_size, ZCSR_ALIGN_CENTER);
+                break;
+            }
+            if (border < 0) border = 0;
+            {
+                uim_Rect view_rect = { rect.x, rect.y, rect.width, rect.height };
+                if (uim_nine_slice_build((float)res->source_w, (float)res->source_h,
+                                         (float)border, (float)border, (float)border,
+                                         (float)border, view_rect, &ns) != uim_OK) {
+                zcsr_paint_texture_slot slot;
+                memset(&slot, 0, sizeof(slot));
+                slot.texture = res->handle;
+                slot.uv_rect = (ZCSR_Rect){ 0.0f, 0.0f, 1.0f, 1.0f };
+                slot.filter = ZCSR_PAINT_FILTER_LINEAR;
+                slot.color_space = ZCSR_COLOR_SPACE_DISPLAY;
+                slot.source_w = res->source_w;
+                slot.source_h = res->source_h;
+                slot.has_alpha = true;
+                slot.tint = fg;
+                (void)zcsr_paint_append_texture(ctx->paint, &rect, &slot);
+                    break;
+                }
+            }
+            for (k = 0; k < 9; ++k) {
+                zcsr_paint_texture_slot slot;
+                ZCSR_Rect dr = { ns.dst[k].x, ns.dst[k].y, ns.dst[k].width, ns.dst[k].height };
+                ZCSR_Rect sr = { ns.src[k].x, ns.src[k].y, ns.src[k].width, ns.src[k].height };
+                if (dr.width <= 0.0f || dr.height <= 0.0f ||
+                    sr.width <= 0.0f || sr.height <= 0.0f) continue;
+                memset(&slot, 0, sizeof(slot));
+                slot.texture = res->handle;
+                slot.uv_rect = (ZCSR_Rect){
+                    sr.x / (float)res->source_w, sr.y / (float)res->source_h,
+                    sr.width / (float)res->source_w, sr.height / (float)res->source_h
+                };
+                slot.filter = ZCSR_PAINT_FILTER_LINEAR;
+                slot.color_space = ZCSR_COLOR_SPACE_DISPLAY;
+                slot.source_w = res->source_w;
+                slot.source_h = res->source_h;
+                slot.has_alpha = true;
+                slot.tint = fg;
+                (void)zcsr_paint_append_texture(ctx->paint, &dr, &slot);
+            }
+            break;
+        }
+        case UIR_C_DIALOG: {
+            ZCSR_Rect title = rect;
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
+                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+            (void)zcsr_paint_append_stroke_rect(ctx->paint, &rect, 1.0f, value_color,
+                                                ZCSR_PAINT_BLEND_SOURCE_OVER);
+            title.height = fminf(rect.height, 32.0f);
+            title.x += 12.0f;
+            if (text != NULL)
+                append_text(ctx, &title, text, text_bytes, fg, font_size, ZCSR_ALIGN_START);
+            break;
+        }
+        case UIR_C_VIRTUAL_GRID: {
+            (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, bg,
+                                              ZCSR_PAINT_BLEND_SOURCE_OVER);
+            (void)zcsr_paint_append_clip_push(ctx->paint, &rect);
+            break;
+        }
         default:
             break;
     }
@@ -592,7 +856,7 @@ static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) 
         }
     }
 
-    if (type == UIR_C_SCROLL_VIEW) {
+    if (type == UIR_C_SCROLL_VIEW || type == UIR_C_VIRTUAL_GRID) {
         (void)zcsr_paint_append_clip_pop(ctx->paint);
     }
 }

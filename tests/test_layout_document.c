@@ -238,7 +238,15 @@ static int test_file_roundtrip(void) {
     uim_layout_document_set_layout_revision(doc, 42u);
     uim_layout_document_set_document_id(doc, "demo-doc");
     uim_layout_document_add_page(doc, "settings");
+    CHECK(uim_layout_document_set_page_name(doc, "settings", "Settings Display") == uim_OK, 3001);
+    {
+        uim_LayoutDocumentGuide guides[2];
+        guides[0].vertical = true; guides[0].position = 120.5f;
+        guides[1].vertical = false; guides[1].position = -40.25f;
+        CHECK(uim_layout_document_set_guides(doc, guides, 2u) == uim_OK, 3011);
+    }
     node = sample_node("video.dpi.sensitivity", "", "slider", "setting.video.dpi_multiplier");
+    node.locked = true;
     CHECK(uim_layout_document_add_node(doc, &node, &idx) == uim_OK, 302);
 
     CHECK(uim_layout_document_save_to_uirj_file(doc, path, &cb, diags, TEST_DIAG_CAP,
@@ -253,13 +261,23 @@ static int test_file_roundtrip(void) {
     CHECK(uim_layout_document_layout_revision(loaded) == 42u, 307);
     CHECK(strcmp(uim_layout_document_document_id(loaded), "demo-doc") == 0, 308);
     CHECK(uim_layout_document_page_count(loaded) == 1u, 309);
+    CHECK(strcmp(uim_layout_document_get_page_name(loaded, "settings"), "Settings Display") == 0, 3091);
     CHECK(uim_layout_document_node_count(loaded) == 1u, 310);
+    CHECK(uim_layout_document_guide_count(loaded) == 2u, 3101);
+    {
+        uim_LayoutDocumentGuide gb;
+        CHECK(uim_layout_document_get_guide(loaded, 0u, &gb) == uim_OK, 3102);
+        CHECK(gb.vertical && gb.position == 120.5f, 3103);
+        CHECK(uim_layout_document_get_guide(loaded, 1u, &gb) == uim_OK, 3104);
+        CHECK(!gb.vertical && gb.position == -40.25f, 3105);
+    }
     {
         uim_LayoutDocumentNode back;
         CHECK(uim_layout_document_get_node(loaded, 0u, &back) == uim_OK, 311);
         CHECK(strcmp(back.node_id, "video.dpi.sensitivity") == 0, 312);
         CHECK(strcmp(back.component_type, "slider") == 0, 313);
         CHECK(strcmp(back.action_binding, "setting.video.dpi_multiplier") == 0, 314);
+        CHECK(back.locked, 3141);
         CHECK(back.meta_count == 3u, 315);
         CHECK(strcmp(back.meta[0].value, "0.05") == 0, 316);
     }

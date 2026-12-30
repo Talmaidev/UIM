@@ -178,8 +178,9 @@ static void t_rev7_instantiate_idempotent_and_capacity(void) {
     uim_runtime_session_destroy(session);
     uim_component_manager_destroy(mgr);
 
-    /* Capacity failure: page nodes do not fit (2 existing + 127 new > 128) ->
-     * RANGE and no partial insertion, the existing entries are untouched. */
+    /* Capacity failure: page nodes do not fit (2 existing + (MAX-1) new >
+     * UIM_EDIT_MAX_NODES) -> RANGE and no partial insertion, the existing
+     * entries are untouched. */
     {
         UIM_ComponentManager *m2 = NULL;
         uim_PageId main2 = uim_PAGE_INVALID, big = uim_PAGE_INVALID;
@@ -187,11 +188,12 @@ static void t_rev7_instantiate_idempotent_and_capacity(void) {
         uim_RuntimeSessionConfig cfg2 = {0};
         uim_NodeDesc d = {0};
         uim_NodeId extra = uim_NODE_INVALID;
+        char last_key[32];
         int k;
 
         CHECK(make_document(&m2, &main2, &n1, &n2) == uim_OK);
         CHECK(uim_page_create(m2, "big", &big) == uim_OK);
-        for (k = 0; k < 127; ++k) {
+        for (k = 0; k < (int)UIM_EDIT_MAX_NODES - 1; ++k) {
             char key[32];
             snprintf(key, sizeof(key), "big.%d", k);
             memset(&d, 0, sizeof(d));
@@ -203,6 +205,7 @@ static void t_rev7_instantiate_idempotent_and_capacity(void) {
             d.enabled = true;
             CHECK(uim_node_create(m2, &d, &extra) == uim_OK);
         }
+        snprintf(last_key, sizeof(last_key), "big.%d", (int)UIM_EDIT_MAX_NODES - 2);
         cfg2.document_id = "doc-rev7-cap";
         cfg2.manager = m2;
         cfg2.initial_page = main2;
@@ -211,7 +214,7 @@ static void t_rev7_instantiate_idempotent_and_capacity(void) {
         CHECK(uim_runtime_session_instantiate_page(s2, big) == uim_ERR_RANGE);
         CHECK(s2->instance_count == 2u);
         CHECK(uim_runtime_session_find_handle(s2, "big.0", &h0) == uim_ERR_NOT_FOUND);
-        CHECK(uim_runtime_session_find_handle(s2, "big.126", &h0) == uim_ERR_NOT_FOUND);
+        CHECK(uim_runtime_session_find_handle(s2, last_key, &h0) == uim_ERR_NOT_FOUND);
         CHECK(uim_runtime_session_find_handle(s2, "panel.a", &h0) == uim_OK);
         CHECK(uim_runtime_session_shutdown(s2) == uim_OK);
         uim_runtime_session_destroy(s2);
@@ -474,11 +477,11 @@ static void t_rev7_rebind_container_lifecycle(void) {
         uint64_t rev, cid = 0u, main_cid = 0u;
         int k;
 
-        /* New manager page "side" with 129 nodes (> capacity) to force failure. */
+        /* New manager page "side" with UIM_EDIT_MAX_NODES+1 nodes (> capacity) to force failure. */
         CHECK(make_document(&m1, &p1, &a1, &a2) == uim_OK);
         CHECK(uim_component_manager_create(NULL, &m2) == uim_OK);
         CHECK(uim_page_create(m2, "side", &p2) == uim_OK);
-        for (k = 0; k < 129; ++k) {
+        for (k = 0; k < (int)UIM_EDIT_MAX_NODES + 1; ++k) {
             uim_NodeDesc d = {0};
             uim_NodeId extra = uim_NODE_INVALID;
             char key[32];
@@ -1217,8 +1220,8 @@ int main(void) {
 
         CHECK(make_document(&old_mgr, &old_page, &o1, &o2) == uim_OK);
         CHECK(make_document(&new_mgr, &new_page, &n1, &n2) == uim_OK);
-        /* 129 nodes in the new page: exceeds UIM_EDIT_MAX_NODES (128). */
-        for (k = 2u; k < 129u; ++k) {
+        /* UIM_EDIT_MAX_NODES + 1 nodes in the new page: exceeds the table. */
+        for (k = 2u; k < (size_t)UIM_EDIT_MAX_NODES + 1u; ++k) {
             uim_NodeDesc d = {0};
             uim_NodeId extra = uim_NODE_INVALID;
             char key[32];
@@ -1286,7 +1289,7 @@ int main(void) {
         CHECK(make_document(&old_mgr, &old_page, &o1, &o2) == uim_OK);
         CHECK(uim_component_manager_create(NULL, &new_mgr) == uim_OK);
         CHECK(uim_page_create(new_mgr, "side", &new_page) == uim_OK);
-        for (k = 0u; k < 129u; ++k) {
+        for (k = 0u; k < (size_t)UIM_EDIT_MAX_NODES + 1u; ++k) {
             uim_NodeDesc d = {0};
             uim_NodeId extra = uim_NODE_INVALID;
             char key[32];
@@ -1352,7 +1355,7 @@ int main(void) {
         CHECK(make_document(&old_mgr, &old_page, &o1, &o2) == uim_OK);
         CHECK(uim_component_manager_create(NULL, &new_mgr) == uim_OK);
         CHECK(uim_page_create(new_mgr, "side", &new_page) == uim_OK);
-        for (k = 0u; k < 129u; ++k) {
+        for (k = 0u; k < (size_t)UIM_EDIT_MAX_NODES + 1u; ++k) {
             uim_NodeDesc d = {0};
             uim_NodeId extra = uim_NODE_INVALID;
             char key[32];
@@ -1475,7 +1478,7 @@ int main(void) {
         CHECK(make_document(&old_mgr, &old_page, &o1, &o2) == uim_OK);
         CHECK(uim_component_manager_create(NULL, &new_mgr) == uim_OK);
         CHECK(uim_page_create(new_mgr, "side", &new_page) == uim_OK);
-        for (k = 0u; k < 129u; ++k) {
+        for (k = 0u; k < (size_t)UIM_EDIT_MAX_NODES + 1u; ++k) {
             uim_NodeDesc d = {0};
             uim_NodeId extra = uim_NODE_INVALID;
             char key[32];

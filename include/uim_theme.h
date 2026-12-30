@@ -45,6 +45,13 @@ typedef enum uim_ThemeColor {
     uim_THEME_WARNING,
     uim_THEME_FOCUS_RING,
     uim_THEME_OVERLAY,
+    /* Final black/white workbench roles: pure main surface, raised overlays
+     * only, interactive hover/selected rows and control borders. 最终纯黑/纯白
+     * 工作台角色：主表面、仅弹层的 raised、hover/selected 与控件边框。 */
+    uim_THEME_HOVER,
+    uim_THEME_SELECTED,
+    uim_THEME_BORDER_CONTROL,
+    uim_THEME_TEXT_DISABLED,
     uim_THEME_COLOR_COUNT
 } uim_ThemeColor;
 
@@ -75,44 +82,65 @@ typedef struct uim_Theme {
     uim_Color colors[uim_THEME_COLOR_COUNT];
 } uim_Theme;
 
+/* Final ZCSR Dark workbench palette (pure black main surface):
+ *   SURFACE #000000 | SURFACE_ELEVATED #0A0A0A (popups/menus only)
+ *   HOVER #151515 | SELECTED #242424
+ *   BORDER #1E1E1E | BORDER_CONTROL #4A4A4A
+ *   TEXT #F2F2F2 | TEXT_MUTED #9A9A9A | TEXT_DISABLED #666666
+ *   ACCENT #EDEDED | ON_ACCENT #0A0A0A | FOCUS_RING #FFFFFF
+ * SURFACE_SUNKEN is kept as an alias of SURFACE (no gray panel fills). */
 static inline void uim_theme__palette_dark(uim_Theme *t) {
-    t->colors[uim_THEME_SURFACE]          = uim_color_hex(0x1E1F22u, 1.0f);
-    t->colors[uim_THEME_SURFACE_ELEVATED] = uim_color_hex(0x2B2D31u, 1.0f);
-    t->colors[uim_THEME_SURFACE_SUNKEN]   = uim_color_hex(0x16171Au, 1.0f);
-    t->colors[uim_THEME_BORDER]           = uim_color_hex(0x3A3D44u, 1.0f);
-    t->colors[uim_THEME_BORDER_STRONG]    = uim_color_hex(0x555A64u, 1.0f);
-    t->colors[uim_THEME_TEXT]             = uim_color_hex(0xE6E8ECu, 1.0f);
-    t->colors[uim_THEME_TEXT_MUTED]       = uim_color_hex(0x9AA0AAu, 1.0f);
-    t->colors[uim_THEME_TEXT_INVERSE]     = uim_color_hex(0x121316u, 1.0f);
-    t->colors[uim_THEME_ACCENT]           = uim_color_hex(0x3B82F6u, 1.0f);
-    t->colors[uim_THEME_ACCENT_HOVER]     = uim_color_hex(0x60A5FAu, 1.0f);
-    t->colors[uim_THEME_ACCENT_PRESSED]   = uim_color_hex(0x2563EBu, 1.0f);
-    t->colors[uim_THEME_ON_ACCENT]        = uim_color_hex(0xFFFFFFu, 1.0f);
+    t->colors[uim_THEME_SURFACE]          = uim_color_hex(0x000000u, 1.0f);
+    t->colors[uim_THEME_SURFACE_ELEVATED] = uim_color_hex(0x0A0A0Au, 1.0f);
+    t->colors[uim_THEME_SURFACE_SUNKEN]   = uim_color_hex(0x000000u, 1.0f);
+    t->colors[uim_THEME_BORDER]           = uim_color_hex(0x1E1E1Eu, 1.0f);
+    t->colors[uim_THEME_BORDER_STRONG]    = uim_color_hex(0x4A4A4Au, 1.0f);
+    t->colors[uim_THEME_TEXT]             = uim_color_hex(0xF2F2F2u, 1.0f);
+    t->colors[uim_THEME_TEXT_MUTED]       = uim_color_hex(0x9A9A9Au, 1.0f);
+    t->colors[uim_THEME_TEXT_INVERSE]     = uim_color_hex(0x0A0A0Au, 1.0f);
+    t->colors[uim_THEME_ACCENT]           = uim_color_hex(0xEDEDEDu, 1.0f);
+    t->colors[uim_THEME_ACCENT_HOVER]     = uim_color_hex(0xFFFFFFu, 1.0f);
+    t->colors[uim_THEME_ACCENT_PRESSED]   = uim_color_hex(0xD4D4D4u, 1.0f);
+    t->colors[uim_THEME_ON_ACCENT]        = uim_color_hex(0x0A0A0Au, 1.0f);
     t->colors[uim_THEME_DANGER]           = uim_color_hex(0xEF4444u, 1.0f);
     t->colors[uim_THEME_SUCCESS]          = uim_color_hex(0x22C55Eu, 1.0f);
     t->colors[uim_THEME_WARNING]          = uim_color_hex(0xF59E0Bu, 1.0f);
-    t->colors[uim_THEME_FOCUS_RING]       = uim_color_hex(0x8AB4FFu, 1.0f);
+    t->colors[uim_THEME_FOCUS_RING]       = uim_color_hex(0xFFFFFFu, 1.0f);
     t->colors[uim_THEME_OVERLAY]          = uim_color_rgba(0u, 0u, 0u, 140u);
+    t->colors[uim_THEME_HOVER]            = uim_color_hex(0x151515u, 1.0f);
+    t->colors[uim_THEME_SELECTED]         = uim_color_hex(0x242424u, 1.0f);
+    t->colors[uim_THEME_BORDER_CONTROL]   = uim_color_hex(0x4A4A4Au, 1.0f);
+    t->colors[uim_THEME_TEXT_DISABLED]    = uim_color_hex(0x666666u, 1.0f);
 }
 
+/* Final ZCSR Light pair (pure white main surface):
+ *   SURFACE #FFFFFF | SURFACE_ELEVATED #F7F7F7 (popups/menus only)
+ *   HOVER #F0F0F0 | SELECTED #E4E4E4
+ *   BORDER #DCDCDC | BORDER_CONTROL #B8B8B8
+ *   TEXT #171717 | TEXT_MUTED #666666 | TEXT_DISABLED #9A9A9A
+ *   ACCENT #1F1F1F | ON_ACCENT #FFFFFF | FOCUS_RING #1F1F1F */
 static inline void uim_theme__palette_light(uim_Theme *t) {
     t->colors[uim_THEME_SURFACE]          = uim_color_hex(0xFFFFFFu, 1.0f);
-    t->colors[uim_THEME_SURFACE_ELEVATED] = uim_color_hex(0xF6F7F9u, 1.0f);
-    t->colors[uim_THEME_SURFACE_SUNKEN]   = uim_color_hex(0xECEEF2u, 1.0f);
-    t->colors[uim_THEME_BORDER]           = uim_color_hex(0xD6DAE0u, 1.0f);
-    t->colors[uim_THEME_BORDER_STRONG]    = uim_color_hex(0xB4BAC4u, 1.0f);
-    t->colors[uim_THEME_TEXT]             = uim_color_hex(0x1B1D21u, 1.0f);
-    t->colors[uim_THEME_TEXT_MUTED]       = uim_color_hex(0x5F6673u, 1.0f);
+    t->colors[uim_THEME_SURFACE_ELEVATED] = uim_color_hex(0xF7F7F7u, 1.0f);
+    t->colors[uim_THEME_SURFACE_SUNKEN]   = uim_color_hex(0xFFFFFFu, 1.0f);
+    t->colors[uim_THEME_BORDER]           = uim_color_hex(0xDCDCDCu, 1.0f);
+    t->colors[uim_THEME_BORDER_STRONG]    = uim_color_hex(0xB8B8B8u, 1.0f);
+    t->colors[uim_THEME_TEXT]             = uim_color_hex(0x171717u, 1.0f);
+    t->colors[uim_THEME_TEXT_MUTED]       = uim_color_hex(0x666666u, 1.0f);
     t->colors[uim_THEME_TEXT_INVERSE]     = uim_color_hex(0xFFFFFFu, 1.0f);
-    t->colors[uim_THEME_ACCENT]           = uim_color_hex(0x2563EBu, 1.0f);
-    t->colors[uim_THEME_ACCENT_HOVER]     = uim_color_hex(0x3B82F6u, 1.0f);
-    t->colors[uim_THEME_ACCENT_PRESSED]   = uim_color_hex(0x1D4ED8u, 1.0f);
+    t->colors[uim_THEME_ACCENT]           = uim_color_hex(0x1F1F1Fu, 1.0f);
+    t->colors[uim_THEME_ACCENT_HOVER]     = uim_color_hex(0x333333u, 1.0f);
+    t->colors[uim_THEME_ACCENT_PRESSED]   = uim_color_hex(0x0F0F0Fu, 1.0f);
     t->colors[uim_THEME_ON_ACCENT]        = uim_color_hex(0xFFFFFFu, 1.0f);
     t->colors[uim_THEME_DANGER]           = uim_color_hex(0xDC2626u, 1.0f);
     t->colors[uim_THEME_SUCCESS]          = uim_color_hex(0x16A34Au, 1.0f);
     t->colors[uim_THEME_WARNING]          = uim_color_hex(0xD97706u, 1.0f);
-    t->colors[uim_THEME_FOCUS_RING]       = uim_color_hex(0x1D4ED8u, 1.0f);
+    t->colors[uim_THEME_FOCUS_RING]       = uim_color_hex(0x1F1F1Fu, 1.0f);
     t->colors[uim_THEME_OVERLAY]          = uim_color_rgba(0u, 0u, 0u, 115u);
+    t->colors[uim_THEME_HOVER]            = uim_color_hex(0xF0F0F0u, 1.0f);
+    t->colors[uim_THEME_SELECTED]         = uim_color_hex(0xE4E4E4u, 1.0f);
+    t->colors[uim_THEME_BORDER_CONTROL]   = uim_color_hex(0xB8B8B8u, 1.0f);
+    t->colors[uim_THEME_TEXT_DISABLED]    = uim_color_hex(0x9A9A9Au, 1.0f);
 }
 
 /* dpi outside 0.5..4.0 or base font outside 8..48 is clamped (uim_ERR_RANGE). */

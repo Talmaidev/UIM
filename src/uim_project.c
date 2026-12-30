@@ -57,6 +57,7 @@ typedef struct LoadNode {
     uim_LayoutConstraints layout;
     bool visible;
     bool enabled;
+    bool locked;
     int32_t z_order;
     uim_ActionId action_id;
     uint32_t child_order;
@@ -75,6 +76,7 @@ typedef struct LoadNode {
 
 typedef struct LoadPage {
     char *key;
+    char *name; /* optional persistent display name; NULL defaults to key */
     LoadNode *nodes;
     uint32_t node_count;
     uim_PageId page_id;
@@ -758,10 +760,11 @@ static bool write_text_node(ProjectWriter *w, const UIM_ComponentManager *manage
         !text_appendf(w, " %u ", (unsigned)instances) ||
         !text_append_quoted(w, info.style_token) ||
         !text_append(w, " ", 1u) ||
-        !text_append_quoted(w, info.action_binding) ||
-        !text_append(w, "\n", 1u)) {
+        !text_append_quoted(w, info.action_binding)) {
         return false;
     }
+    if (info.locked && !text_append(w, " 1", 2u)) return false;
+    if (!text_append(w, "\n", 1u)) return false;
     for (i = 0; i < instances; ++i) {
         uim_ComponentInstanceInfo instance;
         size_t property_count = 0u;
@@ -848,17 +851,23 @@ uim_Result uir_project_serialize(const UIM_ComponentManager *manager,
     if (ok) ok = write_text_globals(&w, manager);
     for (i = 0; ok && i < page_count; ++i) {
         const char *page_key = NULL;
+        const char *page_name = NULL;
         size_t count = 0u;
         size_t j;
         if (uim_page_get_key(manager, pages[i], &page_key) != uim_OK ||
             !page_key || !page_key[0] ||
+            uim_page_get_name(manager, pages[i], &page_name) != uim_OK ||
             uim_page_get_node_count(manager, pages[i], &count) != uim_OK ||
             count > UIR_PROJECT_NODE_LIMIT) {
             ok = false;
             break;
         }
         ok = text_appendf(&w, "page %u ", (unsigned)count) &&
-             text_append_quoted(&w, page_key) && text_append(&w, "\n", 1u);
+             text_append_quoted(&w, page_key);
+        if (ok && page_name && page_name[0] && strcmp(page_name, page_key) != 0)
+            ok = text_append(&w, " ", 1u) && text_append_quoted(&w, page_name);
+        if (ok) ok = text_append(&w, "\n", 1u);
+        if (!ok) break;
         for (j = 0; ok && j < count; ++j) {
             uim_NodeInfo info;
             if (uim_page_get_node_at(manager, pages[i], j, &info) != uim_OK) {
@@ -1113,6 +1122,7 @@ static void free_load_pages(LoadPage *pages, size_t page_count) {
     for (i = 0; i < page_count; ++i) {
         uint32_t j;
         free(pages[i].key);
+        free(pages[i].name);
         if (pages[i].nodes) {
             for (j = 0; j < pages[i].node_count; ++j) {
                 LoadNode *node = &pages[i].nodes[j];
@@ -1153,6 +1163,9 @@ static uim_Result apply_page(UIM_ComponentManager *manager, LoadPage *page, bool
     if (!page || !page->key || !page->key[0] || page->node_count == 0u ||
         page->node_count > UIR_PROJECT_NODE_LIMIT) return uim_ERR_RANGE;
     if (uim_page_create(manager, page->key, &page->page_id) != uim_OK) return uim_ERR_STATE;
+    if (page->name && page->name[0] &&
+        uim_page_set_name(manager, page->page_id, page->name) != uim_OK)
+        return uim_ERR_STATE;
     for (i = 0; i < page->node_count; ++i) {
         LoadNode *node = &page->nodes[i];
         uim_NodeDesc desc;
@@ -1167,6 +1180,7 @@ static uim_Result apply_page(UIM_ComponentManager *manager, LoadPage *page, bool
         desc.layout = node->layout;
         desc.visible = node->visible;
         desc.enabled = node->enabled;
+        desc.locked = node->locked;
         desc.z_order = node->z_order;
         desc.action_id = node->action_id;
         desc.child_order = node->child_order;
@@ -1521,7 +1535,8 @@ static uim_Result text_project_load(const unsigned char *bytes, size_t size,
         if (strcmp(line_data.tokens[0], "page") == 0) {
             uint32_t count = 0u;
             LoadPage *grown;
-            if (line_data.count != 3 || page_count >= UIR_PROJECT_PAGE_LIMIT ||
+            if ((line_data.count != 3 && line_data.count != 4) ||
+                page_count >= UIR_PROJECT_PAGE_LIMIT ||
                 !text_parse_u32(line_data.tokens[1], &count) ||
                 count == 0u || count > UIR_PROJECT_NODE_LIMIT ||
                 total_nodes > UIR_PROJECT_NODE_LIMIT - count) {
@@ -1535,6 +1550,14 @@ static uim_Result text_project_load(const unsigned char *bytes, size_t size,
             memset(page, 0, sizeof(*page));
             page->key = strdup(line_data.tokens[2]);
             if (!page->key || !page->key[0]) { result = page->key ? uim_ERR_RANGE : uim_ERR_NOMEM; goto done; }
+            if (line_data.count == 4) {
+                if (strlen(line_data.tokens[3]) >= UIM_PAGE_NAME_CAP) {
+                    result = uim_ERR_RANGE;
+                    goto done;
+                }
+                page->name = strdup(line_data.tokens[3]);
+                if (!page->name) { result = uim_ERR_NOMEM; goto done; }
+            }
             page->node_count = count;
             page->nodes = (LoadNode *)calloc(count, sizeof(*page->nodes));
             if (!page->nodes) { result = uim_ERR_NOMEM; goto done; }
@@ -1559,11 +1582,13 @@ static uim_Result text_project_load(const unsigned char *bytes, size_t size,
             uint8_t visible = 0u;
             uint8_t enabled = 0u;
             uint8_t space = 0u;
+            uint8_t locked = 0u;
             for (index = 0; index < page->node_count; ++index) {
                 if (page->nodes[index].key == NULL) break;
             }
             if (index >= page->node_count ||
-                (line_data.count != 34u && line_data.count != 36u)) {
+                (line_data.count != 34u && line_data.count != 36u &&
+                 line_data.count != 37u)) {
                 result = uim_ERR_RANGE;
                 goto done;
             }
@@ -1607,7 +1632,9 @@ static uim_Result text_project_load(const unsigned char *bytes, size_t size,
                 !text_parse_u32(line_data.tokens[33], &component_count) ||
                 component_count > UIR_PROJECT_COMPONENT_LIMIT ||
                 node->rect.width < 0.0f || node->rect.height < 0.0f ||
-                layout_enabled > 1u || visible > 1u || enabled > 1u || space > 1u) {
+                layout_enabled > 1u || visible > 1u || enabled > 1u || space > 1u ||
+                (line_data.count == 37u &&
+                 (!text_parse_u8(line_data.tokens[36], &locked) || locked > 1u))) {
                 result = uim_ERR_RANGE;
                 goto done;
             }
@@ -1615,6 +1642,7 @@ static uim_Result text_project_load(const unsigned char *bytes, size_t size,
             node->layout.enabled = layout_enabled != 0u;
             node->visible = visible != 0u;
             node->enabled = enabled != 0u;
+            node->locked = locked != 0u;
             node->z_order = (int32_t)z_order;
             node->component_count = component_count;
             node->component_loaded = 0u;
@@ -1625,7 +1653,7 @@ static uim_Result text_project_load(const unsigned char *bytes, size_t size,
             node->config_owned = node->config != NULL;
             node->style_token = NULL;
             node->action_binding = NULL;
-            if (line_data.count == 36u) {
+            if (line_data.count >= 36u) {
                 node->style_token = strdup(line_data.tokens[34]);
                 node->action_binding = strdup(line_data.tokens[35]);
                 if (!node->style_token || !node->action_binding) {

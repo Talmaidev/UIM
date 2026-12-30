@@ -23,7 +23,10 @@ int main(void) {
         uim_COMPONENT_SEPARATOR, uim_COMPONENT_IMAGE, uim_COMPONENT_TEXT_INPUT,
         uim_COMPONENT_SCROLL_VIEW, uim_COMPONENT_MOTION, uim_COMPONENT_HEALTH,
         uim_COMPONENT_RULE, uim_COMPONENT_GAME_DPI,
-        uim_COMPONENT_NUMERIC_FIELD, uim_COMPONENT_STEPPER
+        uim_COMPONENT_NUMERIC_FIELD, uim_COMPONENT_STEPPER,
+        uim_COMPONENT_PROGRESS, uim_COMPONENT_TABS, uim_COMPONENT_SCROLLBAR,
+        uim_COMPONENT_BADGE, uim_COMPONENT_RICH_TEXT, uim_COMPONENT_NINE_SLICE,
+        uim_COMPONENT_DIALOG, uim_COMPONENT_VIRTUAL_GRID
     };
     const size_t expected_count = sizeof(expected) / sizeof(expected[0]);
     uim_ComponentRegistryConfig config;

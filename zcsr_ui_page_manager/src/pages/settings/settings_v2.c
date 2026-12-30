@@ -313,7 +313,7 @@ static const char v2_settings_default_doc[] =
     "lnode \"video.vsync.label\" \"settings\" \"video.vsync.row\" \"label\" \"V-Sync\" visible 1 z 0 child 0 action \"\" rect 20 0 300 32 anchors 0 0 0 1 1 0 0 0 0 meta \"\"\n"
     "lnode \"video.vsync.control\" \"settings\" \"video.vsync.row\" \"toggle\" \"V-Sync control\" visible 1 z 0 child 1 action \"setting.video.vsync\" rect 360 0 120 32 anchors 0 0 0 1 1 0 0 0 0 meta \"\"\n"
     "lnode \"video.dpi_multiplier.row\" \"settings\" \"settings.page\" \"container\" \"DPI Sensitivity row\" visible 1 z 1 child 5 action \"setting.video.dpi_multiplier\" rect 20 240 852 32 anchors 0 0 0 1 1 0 0 0 0 meta \"min=0.05;max=20;step=0.05;precision=2\"\n"
-    "lnode \"video.dpi_multiplier.label\" \"settings\" \"video.dpi_multiplier.row\" \"label\" \"DPI Sensitivity\" visible 1 z 0 child 0 action \"\" rect 20 0 300 32 anchors 0 0 0 1 1 0 0 0 0 meta \"\"\n"
+    "lnode \"video.dpi_multiplier.label\" \"settings\" \"video.dpi_multiplier.row\" \"label\" \"Mouse Sensitivity\" visible 1 z 0 child 0 action \"\" rect 20 0 300 32 anchors 0 0 0 1 1 0 0 0 0 meta \"\"\n"
     "lnode \"video.dpi_multiplier.numeric\" \"settings\" \"video.dpi_multiplier.row\" \"numeric_field\" \"DPI numeric\" visible 1 z 0 child 1 action \"setting.video.dpi_multiplier\" rect 360 0 120 32 anchors 0 0 0 1 1 0 0 0 0 meta \"min=0.05;max=20;step=0.05;precision=2\"\n"
     "lnode \"video.dpi_multiplier.slider\" \"settings\" \"video.dpi_multiplier.row\" \"slider\" \"DPI slider\" visible 1 z 0 child 2 action \"setting.video.dpi_multiplier\" rect 500 0 240 32 anchors 0 0 0 1 1 0 0 0 0 meta \"min=0.05;max=20;step=0.05;precision=2\"\n"
     "lnode \"video.dpi_multiplier.stepper\" \"settings\" \"video.dpi_multiplier.row\" \"stepper\" \"DPI stepper\" visible 1 z 0 child 3 action \"setting.video.dpi_multiplier\" rect 760 0 92 32 anchors 0 0 0 1 1 0 0 0 0 meta \"min=0.05;max=20;step=0.05;precision=2\"\n"
@@ -372,7 +372,7 @@ static const uim_SettingsRowDesc v2_video_rows[] = {
       UIM_SETTINGS_ROW_DROPDOWN, v2_refresh_opts, 6, 0.0, 0.0, 0.0, 0.0, false },
     { "video.vsync", "setting.video.vsync", "V-Sync",
       UIM_SETTINGS_ROW_TOGGLE, NULL, 0, 0.0, 0.0, 0.0, 0.0, true },
-    { "video.dpi_multiplier", "setting.video.dpi_multiplier", "DPI Sensitivity",
+    { "video.dpi_multiplier", "setting.video.dpi_multiplier", "Mouse Sensitivity",
       UIM_SETTINGS_ROW_SLIDER, NULL, 0, 0.05, 20.0, 0.05, 1.0, false },
 };
 static const uim_SettingsRowDesc v2_graphics_rows[] = {

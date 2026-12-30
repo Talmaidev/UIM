@@ -31,7 +31,17 @@ enum {
     uim_COMPONENT_RULE        = 0x0001000Du,
     uim_COMPONENT_GAME_DPI    = 0x0001000Eu,
     uim_COMPONENT_NUMERIC_FIELD = 0x0001000Fu,
-    uim_COMPONENT_STEPPER     = 0x00010010u
+    uim_COMPONENT_STEPPER     = 0x00010010u,
+    /* Composite visual controls; core compositions that
+     * reuse the existing atom state and render through the same Paint chain. */
+    uim_COMPONENT_PROGRESS    = 0x00010011u,
+    uim_COMPONENT_TABS        = 0x00010012u,
+    uim_COMPONENT_SCROLLBAR   = 0x00010013u,
+    uim_COMPONENT_BADGE       = 0x00010014u,
+    uim_COMPONENT_RICH_TEXT   = 0x00010015u,
+    uim_COMPONENT_NINE_SLICE  = 0x00010016u,
+    uim_COMPONENT_DIALOG      = 0x00010017u,
+    uim_COMPONENT_VIRTUAL_GRID = 0x00010018u
 };
 
 enum {
@@ -158,7 +168,9 @@ enum {
     uim_PROPERTY_MAX         = 20u,
     uim_PROPERTY_STEP        = 21u,
     uim_PROPERTY_PRECISION   = 22u,
-    uim_PROPERTY_ACTION_BINDING = 23u
+    uim_PROPERTY_ACTION_BINDING = 23u,
+    uim_PROPERTY_VARIANT     = 24u,  /* control style: progress linear/radial, segmented/tabs */
+    uim_PROPERTY_BORDER      = 25u   /* nine-slice border inset in pixels */
 };
 
 /* Rule 数据（M3）：trigger / selector / effect 都由整数枚举承载，
