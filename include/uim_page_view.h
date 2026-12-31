@@ -14,6 +14,7 @@
 #include "zcsr/font.h"
 #include "zcsr/ui_paint.h"
 #include "uim_component_manager.h"
+#include "uim_theme.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -65,6 +66,17 @@ uim_Result uipage_view_submit_retired(UIPageView* view,
 
 /* Asset base directory for Image `asset` paths (project root). Optional. */
 bool uipage_view_set_project_root(UIPageView* view, const char* root);
+
+/* Theme binding (single theme source: UIM uim_theme.h). The view owns
+ * a by-value uim_Theme initialized to the default Dark preset at create.
+ * set_theme copies `*theme` (NULL resets to the default Dark preset) and
+ * invalidates the build cache because resolved role colors are baked into the
+ * Paint command buffer. When an authored node has no explicit color property,
+ * the translator resolves its surface/text/accent defaults from this theme.
+ * 主题绑定：视图按值持有 uim_Theme（创建时为默认 Dark）；set_theme 复制并作废
+ * 构建缓存；节点未显式设置颜色属性时，翻译器按该主题解析 surface/text/accent。 */
+bool uipage_view_set_theme(UIPageView* view, const uim_Theme* theme);
+const uim_Theme* uipage_view_theme(const UIPageView* view);
 
 /* Runtime-supplied DPI scale (physical pixels per logical unit, > 0). The view
  * never hard-codes 1.0: the runtime host supplies it per window/frame. Changing

@@ -1,6 +1,7 @@
 /* UIM template sample content. All pages are built exclusively from the public
  * UIM document/component API; no engine/editor headers are included here. */
 #include "uim_templates.h"
+#include "uim_drag_drop.h"
 
 #include "uim_composites.h"
 #include "uim_motion_queue.h"
@@ -944,6 +945,109 @@ uim_Result uim_template_build_card(UIM_ComponentManager *manager,
     return uim_OK;
 }
 
+/* ===================== Tower defense template ===================== */
+static void td_hud(TplCtx *c) {
+    t_page_begin(c, c->m, "td_hud", L(c, "Tower Defense HUD", "塔防 HUD"), c->lang, c->mode);
+    (void)t_frame(c, "td.hud.wave", 24, 22, 300, 88, 5, L(c, "WAVE 3 / 10", "波次 3 / 10"), c->elevated);
+    (void)t_progress(c, "td.hud.lives", 350, 24, 260, 22, 6, 18, 20, 0, c->success, c->elevated, "LIVES 18 / 20");
+    (void)t_label(c, "td.hud.gold", 640, 24, 200, 30, 6, L(c, "GOLD 250", "金币 250"));
+    (void)t_label(c, "td.hud.speed", 860, 24, 200, 30, 6, L(c, "SPEED x1", "倍速 x1"));
+    (void)t_button(c, "td.hud.pause", 1120, 24, 120, 36, 7, L(c, "Pause", "暂停"), false, 101u);
+    (void)t_button(c, "td.hud.next_wave", 1080, 656, 176, 44, 7, L(c, "Next Wave", "下一波"), true, 102u);
+}
+
+static void td_build(TplCtx *c) {
+    t_page_begin(c, c->m, "td_build", L(c, "Tower Build Menu", "塔建造菜单"), c->lang, c->mode);
+    (void)t_panel(c, "td.build.panel", 24, 360, 320, 340, 5, c->elevated);
+    (void)t_label(c, "td.build.title", 40, 372, 280, 32, 6, L(c, "BUILD TOWER", "建造防御塔"));
+    (void)t_button(c, "td.build.arrow", 40, 420, 288, 48, 7, L(c, "Arrow Tower  50", "箭塔  50"), true, 201u);
+    (void)t_button(c, "td.build.cannon", 40, 476, 288, 48, 7, L(c, "Cannon Tower  80", "炮塔  80"), false, 202u);
+    (void)t_button(c, "td.build.frost", 40, 532, 288, 48, 7, L(c, "Frost Tower  70", "冰塔  70"), false, 203u);
+    (void)t_button(c, "td.build.cancel", 40, 620, 288, 44, 7, L(c, "Cancel", "取消"), false, 204u);
+    (void)t_grid_panel(c, "td.build.grid", 400, 120, 560, 560, 4, c->surface);
+}
+
+static void td_tower(TplCtx *c) {
+    t_page_begin(c, c->m, "td_tower", L(c, "Tower Detail", "防御塔详情"), c->lang, c->mode);
+    (void)t_panel(c, "td.tower.panel", 880, 120, 360, 360, 5, c->elevated);
+    (void)t_label(c, "td.tower.name", 896, 132, 320, 32, 6, L(c, "Arrow Tower  Lv.2", "箭塔  2 级"));
+    (void)t_progress(c, "td.tower.range", 896, 180, 320, 22, 6, 72, 100, 0, c->accent, c->surface, L(c, "Range", "射程"));
+    (void)t_progress(c, "td.tower.damage", 896, 212, 320, 22, 6, 55, 100, 0, c->warning, c->surface, L(c, "Damage", "伤害"));
+    (void)t_progress(c, "td.tower.rate", 896, 244, 320, 22, 6, 38, 100, 0, c->success, c->surface, L(c, "Fire Rate", "攻速"));
+    (void)t_toggle(c, "td.tower.targeting", 896, 290, 320, 34, 7, L(c, "Prefer Strongest", "优先最强"), false);
+    (void)t_button(c, "td.tower.upgrade", 896, 344, 150, 44, 7, L(c, "Upgrade  60", "升级  60"), true, 301u);
+    (void)t_button(c, "td.tower.sell", 1062, 344, 150, 44, 7, L(c, "Sell  45", "出售  45"), false, 302u);
+}
+
+static void td_result(TplCtx *c) {
+    t_page_begin(c, c->m, "td_result", L(c, "Wave Result", "关卡结算"), c->lang, c->mode);
+    (void)t_dialog(c, "td.result.dialog", 340, 160, 600, 380, 8, L(c, "VICTORY", "胜利"));
+    (void)t_label(c, "td.result.stars", 380, 250, 520, 40, 9, L(c, "Stars: 3 / 3", "星级：3 / 3"));
+    (void)t_label(c, "td.result.gold", 380, 300, 520, 32, 9, L(c, "Gold earned: 250", "获得金币：250"));
+    (void)t_button(c, "td.result.next", 520, 440, 240, 48, 9, L(c, "Next Level", "下一关"), true, 401u);
+    (void)t_button(c, "td.result.retry", 520, 496, 240, 44, 9, L(c, "Retry", "重试"), false, 402u);
+}
+
+uim_Result uim_template_build_tower_defense(UIM_ComponentManager *manager,
+                                            uim_TemplateLang lang, uim_ThemeMode theme_mode,
+                                            uim_PageId *out_entry_page) {
+    TplCtx c;
+    if (!manager || !out_entry_page) return uim_ERR_ARGUMENT;
+    memset(&c, 0, sizeof(c));
+    c.m = manager;
+    c.lang = lang;
+    c.mode = theme_mode;
+    td_hud(&c);
+    if (c.page == uim_PAGE_INVALID) return uim_ERR_STATE;
+    *out_entry_page = c.page;
+    td_build(&c);
+    td_tower(&c);
+    td_result(&c);
+    return uim_OK;
+}
+
+/* ===================== Card board drag_drop targets ===================== */
+uim_Result uim_template_card_drag_targets(UIM_ComponentManager *manager, uim_PageId page,
+                                          struct uim_DropTarget *out, size_t cap,
+                                          size_t *out_count) {
+    size_t i, n = 0u;
+    if (!manager || page == uim_PAGE_INVALID || !out || !out_count) return uim_ERR_ARGUMENT;
+    if (cap < 9u) return uim_ERR_BUFFER;
+    for (i = 0u; i < 9u; i++) {
+        char key[32];
+        uim_NodeId node = uim_NODE_INVALID;
+        uim_NodeInfo info;
+        uim_DropTarget *t = &out[i];
+        if (i < 4u) (void)snprintf(key, sizeof(key), "board.slot.%u", (unsigned)(i + 1u));
+        else (void)snprintf(key, sizeof(key), "board.card.%u", (unsigned)(i - 3u));
+        if (uim_node_find_stable_key(manager, page, key, &node) != uim_OK) return uim_ERR_NOT_FOUND;
+        if (uim_node_get(manager, node, &info) != uim_OK) return uim_ERR_NOT_FOUND;
+        memset(t, 0, sizeof(*t));
+        t->rect.x = info.local_rect.x;
+        t->rect.y = info.local_rect.y;
+        t->rect.width = info.local_rect.width;
+        t->rect.height = info.local_rect.height;
+        t->flags = UIM_DROP_TARGET_ENABLED;
+        if (i < 4u) {
+            t->id = (uint32_t)(i + 1u);
+            t->group_id = 1u;
+            t->insert_axis = UIM_DROP_INSERT_NONE;
+            t->snap_mode = UIM_DROP_SNAP_RECT;
+            t->snap_rect = t->rect;
+            t->z_order = 0;
+        } else {
+            t->id = (uint32_t)(10u + i - 3u);
+            t->group_id = 0u;
+            t->insert_axis = UIM_DROP_INSERT_NONE;
+            t->snap_mode = UIM_DROP_SNAP_NONE;
+            t->z_order = 1;
+        }
+        n++;
+    }
+    *out_count = n;
+    return uim_OK;
+}
+
 /* ===================== Interaction / tick / motion ===================== */
 static bool t_point_in_rect(const uim_Rect *r, float x, float y) {
     return r && x >= r->x && y >= r->y && x <= r->x + r->width && y <= r->y + r->height;
@@ -1118,5 +1222,10 @@ const char *uim_template_anime_page_manifest(size_t index) {
 }
 const char *uim_template_card_page_manifest(size_t index) {
     static const char *pages[] = { "card_board", "card_collection", "card_deck" };
+    return index < sizeof(pages) / sizeof(pages[0]) ? pages[index] : NULL;
+}
+
+const char *uim_template_tower_defense_page_manifest(size_t index) {
+    static const char *pages[] = { "td_hud", "td_build", "td_tower", "td_result" };
     return index < sizeof(pages) / sizeof(pages[0]) ? pages[index] : NULL;
 }

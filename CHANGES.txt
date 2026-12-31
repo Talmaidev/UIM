@@ -4,6 +4,12 @@ Scope: components, pages, settings, tests. History stays in Git; source,
 components and technical docs are kept. Version 1.0.0 is internal; main is
 the canonical history with no release tag currently published.
 
+2026-12-31
+- theme data + DPI split: `include/uim_theme_data.h` parses `.zcstheme` key/value data atomically (`uim_theme_data_parse`); `uim_theme_init_with_data` applies sparse overrides; `uim_theme.h` adds `ui_scale`, `base_font_px`, `metrics[]`, `uim_theme_init_scaled`, `uim_theme_metric`; `uim_types.h` appends `uim_ERR_FULL`; tests `test_theme_data.c` (CTest `uim_theme_data_contract`)
+- `include/uim_drag_drop.h` drop targets + snap NONE/RECT/POINT, insert index, cancel; tests `test_drag_drop.c` (CTest `uim_drag_drop_contract`)
+- templates: `uim_template_build_tower_defense` + `uim_template_tower_defense_page_manifest` (td_hud/td_build/td_tower/td_result); `uim_template_card_drag_targets` wires the card board to `uim_drag_drop` (tests/test_card_drag.c, CTest `uim_card_template_drag`)
+- page view theme binding: `UIPageView` holds a by-value `uim_Theme` (default Dark); `uipage_view_set_theme` copies/NULL-resets and invalidates the build cache; the translator resolves default surface/text/accent role colors from the bound theme when nodes carry no authored color property; tests/test_page_theme.c (CTest `uim_page_theme_contract`)
+
 2026-12-29
 - sample templates in `templates/uim_templates.c`: competitive 3D (7 pages), anime open-world (6 pages), card (3 pages), EN/ZH + Dark/Light, public UIM API only; `templates_test` and `templates_paint_test` cover click/tick/motion plus UIM->Paint at 1080p/1440p/4K, DPR 1.0/1.25/1.5
 - atoms: virtual grid, motion queue, rich inline spans/keyword highlight, 9-slice geometry, external theme role mapping, widget composites, safe-area inset, host IME/clipboard bridge

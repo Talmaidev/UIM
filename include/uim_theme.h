@@ -70,16 +70,29 @@ typedef enum uim_ThemeRadius {
     uim_THEME_RADIUS_COUNT
 } uim_ThemeRadius;
 
+/* Logical-pixel metrics (96 DPI) filled by uim_theme_init_scaled and scaled
+ * once by effective = host_dpi_scale * ui_scale. */
+typedef enum uim_ThemeMetric {
+    uim_THEME_METRIC_CONTROL_HEIGHT = 0,
+    uim_THEME_METRIC_CONTROL_PADDING_X,
+    uim_THEME_METRIC_ROW_HEIGHT,
+    uim_THEME_METRIC_GAP,
+    uim_THEME_METRIC_COUNT
+} uim_ThemeMetric;
+
 #define UIM_THEME_SPACE_STEPS 7u
 
 typedef struct uim_Theme {
     uim_ThemeMode mode;
-    float dpi_scale;
+    float dpi_scale;                    /* host display DPI only */
     float base_font_px;                 /* the host's logical size, e.g. 16 */
-    float fonts[uim_THEME_FONT_COUNT];  /* final pixels, dpi applied */
-    float space[UIM_THEME_SPACE_STEPS]; /* 4,8,12,16,24,32,48 * dpi */
+    float fonts[uim_THEME_FONT_COUNT];  /* final pixels, effective applied */
+    float space[UIM_THEME_SPACE_STEPS]; /* 4,8,12,16,24,32,48 * effective */
     float radius[uim_THEME_RADIUS_COUNT];
     uim_Color colors[uim_THEME_COLOR_COUNT];
+    /* Appended: user UI multiplier and logical metrics. */
+    float ui_scale;
+    float metrics[uim_THEME_METRIC_COUNT];
 } uim_Theme;
 
 /* Final ZCSR Dark workbench palette (pure black main surface):
@@ -143,44 +156,72 @@ static inline void uim_theme__palette_light(uim_Theme *t) {
     t->colors[uim_THEME_TEXT_DISABLED]    = uim_color_hex(0x9A9A9Au, 1.0f);
 }
 
-/* dpi outside 0.5..4.0 or base font outside 8..48 is clamped (uim_ERR_RANGE). */
-static inline uim_Result uim_theme_init(uim_Theme *t, uim_ThemeMode mode,
-                                        float dpi_scale, float base_font_px) {
+/* host_dpi_scale outside 0.5..4.0, ui_scale outside 0.5..3.0 or base font
+ * outside 8..48 is clamped (uim_ERR_RANGE). effective = host_dpi_scale *
+ * ui_scale (max 12.0, never truncated) is applied once to fonts, spacing,
+ * radius and metrics. t->dpi_scale stays host DPI only. */
+static inline uim_Result uim_theme_init_scaled(uim_Theme *t, uim_ThemeMode mode,
+                                               float host_dpi_scale, float ui_scale,
+                                               float base_font_px) {
     bool clamped = false;
-    if (!t || !isfinite(dpi_scale) || !isfinite(base_font_px)) return uim_ERR_ARGUMENT;
+    float effective;
+    if (!t || !isfinite(host_dpi_scale) || !isfinite(ui_scale) ||
+        !isfinite(base_font_px)) return uim_ERR_ARGUMENT;
     if (mode != uim_THEME_DARK && mode != uim_THEME_LIGHT) return uim_ERR_ARGUMENT;
-    if (dpi_scale < 0.5f) { dpi_scale = 0.5f; clamped = true; }
-    if (dpi_scale > 4.0f) { dpi_scale = 4.0f; clamped = true; }
+    if (host_dpi_scale < 0.5f) { host_dpi_scale = 0.5f; clamped = true; }
+    if (host_dpi_scale > 4.0f) { host_dpi_scale = 4.0f; clamped = true; }
+    if (ui_scale < 0.5f) { ui_scale = 0.5f; clamped = true; }
+    if (ui_scale > 3.0f) { ui_scale = 3.0f; clamped = true; }
     if (base_font_px < 8.0f) { base_font_px = 8.0f; clamped = true; }
     if (base_font_px > 48.0f) { base_font_px = 48.0f; clamped = true; }
 
+    effective = host_dpi_scale * ui_scale;
+
     memset(t, 0, sizeof(*t));
     t->mode = mode;
-    t->dpi_scale = dpi_scale;
+    t->dpi_scale = host_dpi_scale;
+    t->ui_scale = ui_scale;
     t->base_font_px = base_font_px;
 
-    t->fonts[uim_THEME_FONT_BODY] = base_font_px * dpi_scale;
+    t->fonts[uim_THEME_FONT_BODY] = base_font_px * effective;
     t->fonts[uim_THEME_FONT_CAPTION] = t->fonts[uim_THEME_FONT_BODY] * 0.86f;
-    if (t->fonts[uim_THEME_FONT_CAPTION] < 10.0f * dpi_scale)
-        t->fonts[uim_THEME_FONT_CAPTION] = 10.0f * dpi_scale;
+    if (t->fonts[uim_THEME_FONT_CAPTION] < 10.0f * effective)
+        t->fonts[uim_THEME_FONT_CAPTION] = 10.0f * effective;
     t->fonts[uim_THEME_FONT_TITLE] = t->fonts[uim_THEME_FONT_BODY] * 1.28f;
     t->fonts[uim_THEME_FONT_DISPLAY] = t->fonts[uim_THEME_FONT_BODY] * 1.70f;
 
-    t->space[0] = 4.0f * dpi_scale;
-    t->space[1] = 8.0f * dpi_scale;
-    t->space[2] = 12.0f * dpi_scale;
-    t->space[3] = 16.0f * dpi_scale;
-    t->space[4] = 24.0f * dpi_scale;
-    t->space[5] = 32.0f * dpi_scale;
-    t->space[6] = 48.0f * dpi_scale;
+    t->space[0] = 4.0f * effective;
+    t->space[1] = 8.0f * effective;
+    t->space[2] = 12.0f * effective;
+    t->space[3] = 16.0f * effective;
+    t->space[4] = 24.0f * effective;
+    t->space[5] = 32.0f * effective;
+    t->space[6] = 48.0f * effective;
 
-    t->radius[uim_THEME_RADIUS_SM] = 4.0f * dpi_scale;
-    t->radius[uim_THEME_RADIUS_MD] = 8.0f * dpi_scale;
-    t->radius[uim_THEME_RADIUS_LG] = 12.0f * dpi_scale;
+    t->radius[uim_THEME_RADIUS_SM] = 4.0f * effective;
+    t->radius[uim_THEME_RADIUS_MD] = 8.0f * effective;
+    t->radius[uim_THEME_RADIUS_LG] = 12.0f * effective;
+
+    /* Default metrics in 96 DPI logical pixels, scaled once by effective. */
+    t->metrics[uim_THEME_METRIC_CONTROL_HEIGHT]    = 32.0f * effective;
+    t->metrics[uim_THEME_METRIC_CONTROL_PADDING_X] = 12.0f * effective;
+    t->metrics[uim_THEME_METRIC_ROW_HEIGHT]        = 28.0f * effective;
+    t->metrics[uim_THEME_METRIC_GAP]               = 8.0f * effective;
 
     if (mode == uim_THEME_DARK) uim_theme__palette_dark(t);
     else uim_theme__palette_light(t);
     return clamped ? uim_ERR_RANGE : uim_OK;
+}
+
+/* dpi outside 0.5..4.0 or base font outside 8..48 is clamped (uim_ERR_RANGE). */
+static inline uim_Result uim_theme_init(uim_Theme *t, uim_ThemeMode mode,
+                                        float dpi_scale, float base_font_px) {
+    return uim_theme_init_scaled(t, mode, dpi_scale, 1.0f, base_font_px);
+}
+
+static inline float uim_theme_metric(const uim_Theme *t, uim_ThemeMetric m) {
+    if (!t || (unsigned)m >= (unsigned)uim_THEME_METRIC_COUNT) return 0.0f;
+    return t->metrics[m];
 }
 
 static inline uim_Color uim_theme_color(const uim_Theme *t, uim_ThemeColor role) {

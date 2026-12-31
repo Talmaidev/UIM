@@ -34,6 +34,10 @@ uim_Result uim_template_build_anime(UIM_ComponentManager *manager,
 uim_Result uim_template_build_card(UIM_ComponentManager *manager,
                                    uim_TemplateLang lang, uim_ThemeMode theme_mode,
                                    uim_PageId *out_entry_page);
+/* Tower defense template pages: td_hud (entry), td_build, td_tower, td_result. */
+uim_Result uim_template_build_tower_defense(UIM_ComponentManager *manager,
+                                            uim_TemplateLang lang, uim_ThemeMode theme_mode,
+                                            uim_PageId *out_entry_page);
 
 /* Sample interaction: hit-test visible nodes topmost-first. Buttons emit the
  * node action; toggles flip checked; sliders set value from x; tabs select the
@@ -61,6 +65,17 @@ void uim_template_reveal_tick(void *queue_storage, float dt, uim_TemplateReveal 
 const char *uim_template_combat_page_manifest(size_t index);
 const char *uim_template_anime_page_manifest(size_t index);
 const char *uim_template_card_page_manifest(size_t index);
+const char *uim_template_tower_defense_page_manifest(size_t index);
+
+/* Card board drag-and-drop targets: collects the static
+ * board.slot.1..4 frames (drop slots, snap RECT, group 1) and board.card.1..5
+ * frames (draggable cards, snap NONE) of the card_board page as uim_DropTarget
+ * entries for use with uim_drag_drop_move/end. Returns uim_ERR_NOT_FOUND when
+ * the page or a node is missing, uim_ERR_BUFFER when cap < 9. */
+struct uim_DropTarget;
+uim_Result uim_template_card_drag_targets(UIM_ComponentManager *manager, uim_PageId page,
+                                          struct uim_DropTarget *out, size_t cap,
+                                          size_t *out_count);
 
 #ifdef __cplusplus
 }

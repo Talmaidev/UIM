@@ -111,6 +111,10 @@ struct UIPageView {
     bool cache_valid;
     uint32_t build_count;
     uint32_t cache_hits;
+
+    /* Theme bound to this view (default Dark preset at create). Role colors
+     * feed the translator defaults when a node has no explicit color property. */
+    uim_Theme theme;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -434,6 +438,11 @@ static ZCSR_Color color_from_uim(uim_Color c) {
     return out;
 }
 
+/* Resolve a semantic theme role from the view's bound uim_Theme. */
+static ZCSR_Color theme_role_color(const UIPageView* view, uim_ThemeColor role) {
+    return color_from_uim(uim_theme_color(&view->theme, role));
+}
+
 /* Append inline rich spans as consecutive left-aligned text runs. */
 static void append_rich_text(TranslateCtx* ctx, const ZCSR_Rect* rect,
                              const char* source, size_t source_bytes,
@@ -477,9 +486,11 @@ static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) 
     uim_ComponentInstanceId instance = uim_COMPONENT_INSTANCE_INVALID;
     uint32_t type;
     ZCSR_Rect rect;
-    ZCSR_Color bg = { 0.12f, 0.13f, 0.15f, 1.0f };
-    ZCSR_Color fg = { 0.92f, 0.92f, 0.92f, 1.0f };
-    ZCSR_Color value_color = { 0.30f, 0.55f, 0.85f, 1.0f };
+    /* Defaults come from the view's bound UIM theme (single theme source,
+     * an authored color property on the node overrides them below. */
+    ZCSR_Color bg = theme_role_color(ctx->view, uim_THEME_SURFACE);
+    ZCSR_Color fg = theme_role_color(ctx->view, uim_THEME_TEXT);
+    ZCSR_Color value_color = theme_role_color(ctx->view, uim_THEME_ACCENT);
     const char* text = NULL;
     size_t text_bytes = 0u;
     const char* asset = NULL;
@@ -502,6 +513,26 @@ static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) 
     type = node_visual_type(ctx->manager, node_id, &instance);
     if (type == 0u) type = UIR_C_PANEL;
     rect = client_rect(&info, ctx, is_root);
+
+    /* Role-based defaults per visual type (before authored properties). */
+    switch (type) {
+        case UIR_C_BUTTON:
+        case UIR_C_TOGGLE:
+        case UIR_C_SLIDER:
+        case UIR_C_SCROLLBAR:
+        case UIR_C_NUMERIC_FIELD:
+        case UIR_C_STEPPER:
+        case UIR_C_DIALOG:
+            bg = theme_role_color(ctx->view, uim_THEME_SURFACE_ELEVATED);
+            break;
+        case UIR_C_PROGRESS:
+        case UIR_C_TABS:
+        case UIR_C_BADGE:
+            bg = theme_role_color(ctx->view, uim_THEME_SURFACE_SUNKEN);
+            break;
+        default:
+            break;
+    }
 
     (void)prop_color(ctx->manager, instance, UIR_PROP_BACKGROUND, &bg);
     (void)prop_color(ctx->manager, instance, UIR_PROP_COLOR, &fg);
@@ -879,12 +910,28 @@ UIPageView* uipage_view_create(void) {
     if (view == NULL) return NULL;
     view->scale = 1.0f;
     view->dpi_scale = 1.0f;
+    (void)uim_theme_init(&view->theme, uim_THEME_DARK, 1.0f, 16.0f);
     view->retire = zcsr_paint_retire_create(8u);
     if (view->retire == NULL) {
         free(view);
         return NULL;
     }
     return view;
+}
+
+bool uipage_view_set_theme(UIPageView* view, const uim_Theme* theme) {
+    if (view == NULL) return false;
+    if (theme != NULL) {
+        view->theme = *theme;
+    } else {
+        (void)uim_theme_init(&view->theme, uim_THEME_DARK, 1.0f, 16.0f);
+    }
+    cache_invalidate(view);   /* role colors are baked into the cached buffer */
+    return true;
+}
+
+const uim_Theme* uipage_view_theme(const UIPageView* view) {
+    return view != NULL ? &view->theme : NULL;
 }
 
 bool uipage_view_set_project_root(UIPageView* view, const char* root) {

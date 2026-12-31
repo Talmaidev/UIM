@@ -21,7 +21,7 @@ extern "C" {
 typedef enum uim_Result {
     uim_OK = 0, uim_ERR_ARGUMENT, uim_ERR_NOMEM, uim_ERR_NOT_FOUND,
     uim_ERR_EXISTS, uim_ERR_TYPE, uim_ERR_STATE, uim_ERR_RANGE,
-    uim_ERR_STALE, uim_ERR_BUFFER, uim_ERR_UNSUPPORTED
+    uim_ERR_STALE, uim_ERR_BUFFER, uim_ERR_UNSUPPORTED, uim_ERR_FULL
 } uim_Result;
 
 typedef struct uim_Rect { float x, y, width, height; } uim_Rect;

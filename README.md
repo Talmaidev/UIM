@@ -311,6 +311,14 @@ routing test is registered separately in `zcsr_runtime` and requires
   `uim_input_scale.h`; UIM still does not create a window, change DPI awareness
   or touch the OS pointer driver.
 
+## Theme data, drag-and-drop and templates
+
+- **Theme data (`uim_theme_data.h`)**：解析 `.zcstheme` key/value 数据（`uim_theme_data_parse`），以 key 级稀疏覆盖初始化主题（`uim_theme_init_with_data`）。`uim_theme.h` 暴露 `ui_scale`、`base_font_px`、`metrics[]` 以及 `uim_theme_init_scaled`、`uim_theme_metric`；`uim_types.h` 提供 `uim_ERR_FULL`。
+- **Drag and drop (`uim_drag_drop.h`)**：拖放目标、吸附模式 NONE/RECT/POINT、插入索引与取消语义。
+- **Tower-defense template**：`uim_template_build_tower_defense` 构建塔防页面（`td_hud`、`td_build`、`td_tower`、`td_result`），`uim_template_tower_defense_page_manifest` 暴露页面清单。
+- **Card drag targets**：`uim_template_card_drag_targets` 将 card 模板的槽位/手牌映射为 `uim_drag_drop` 目标。
+- **Page view theme binding**：`UIPageView` 按值持有 `uim_Theme`（创建时为默认 Dark）。`uipage_view_set_theme()` 复制主题（传 `NULL` 复位默认 Dark）并作废构建缓存；`uipage_view_theme()` 返回绑定主题。节点未显式设置颜色属性时，翻译器按主题角色解析默认的 surface/text/accent 颜色；节点显式颜色属性优先。
+
 ## License
 
 本项目按 GNU Affero General Public License v3.0（AGPL-3.0）授权，完整许可证文本见仓库根目录 `LICENSE`。版权行：Copyright (C) 2026 Talmaidev。

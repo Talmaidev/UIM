@@ -218,9 +218,9 @@ endif()
 # text_layout->types + the engine's UTF-8 decoder).
 set(UIM_ATOMS types color layout theme text_layout scroll focus placement
               format progress virtual_list virtual_grid anim motion_queue
-              tabs toast drag button toggle slider dropdown stepper
+              tabs toast drag drag_drop button toggle slider dropdown stepper
               numeric_field dialog menu tree tooltip property_row splitter
-              rich_text nine_slice theme_external composites host_bridge flyout)
+              rich_text nine_slice theme_external theme_data composites host_bridge flyout)
 set(UIM_ATOM_TARGETS)
 foreach(atom ${UIM_ATOMS})
   add_library(zcsr_uim_atom_${atom} INTERFACE)
@@ -235,8 +235,10 @@ foreach(atom ${UIM_ATOMS})
   endif()
 endforeach()
 target_link_libraries(zcsr_uim_atom_theme INTERFACE zcsr_uim_atom_color)
+target_link_libraries(zcsr_uim_atom_theme_data INTERFACE zcsr_uim_atom_theme)
 target_link_libraries(zcsr_uim_atom_scroll INTERFACE zcsr_uim_atom_layout)
 target_link_libraries(zcsr_uim_atom_drag INTERFACE zcsr_uim_atom_layout)
+target_link_libraries(zcsr_uim_atom_drag_drop INTERFACE zcsr_uim_atom_drag)
 target_link_libraries(zcsr_uim_atom_property_row INTERFACE zcsr_uim_atom_layout)
 target_link_libraries(zcsr_uim_atom_splitter INTERFACE zcsr_uim_atom_layout)
 target_link_libraries(zcsr_uim_atom_rich_text INTERFACE zcsr_uim_atom_color)
@@ -462,9 +464,20 @@ add_executable(flyout_test tests/test_flyout.c)
 target_link_libraries(flyout_test PRIVATE zcsr_uim_atoms)
 add_test(NAME uim_flyout_contract COMMAND flyout_test)
 
+add_executable(theme_data_test tests/test_theme_data.c)
+target_link_libraries(theme_data_test PRIVATE zcsr_uim_atoms)
+add_test(NAME uim_theme_data_contract COMMAND theme_data_test)
+
+add_executable(drag_drop_test tests/test_drag_drop.c)
+target_link_libraries(drag_drop_test PRIVATE zcsr_uim_atoms)
+add_test(NAME uim_drag_drop_contract COMMAND drag_drop_test)
+
 add_executable(templates_test tests/test_templates.c)
 target_link_libraries(templates_test PRIVATE zcsr_uim_templates)
 add_test(NAME uim_templates_contract COMMAND templates_test)
+add_executable(card_drag_test tests/test_card_drag.c)
+target_link_libraries(card_drag_test PRIVATE zcsr_uim_templates)
+add_test(NAME uim_card_template_drag COMMAND card_drag_test)
 
 add_executable(host_bridge_test tests/test_host_bridge.c)
 target_link_libraries(host_bridge_test PRIVATE zcsr_uim_component zcsr_uim_atom_host_bridge)
@@ -560,7 +573,7 @@ set(ZCSR_UIM_TESTS
     uim_input_scale_contract uim_text_input_contract
     uim_game_dpi_contract
     uim_selection_contract uim_atoms_contract uim_atoms_stress_contract
-    uim_flyout_contract
+    uim_flyout_contract uim_theme_data_contract uim_drag_drop_contract
     uim_value_model_contract uim_runtime_session_contract
     uim_edit_channel_contract uim_layout_document_contract
     uim_dpi_input_contract
@@ -619,6 +632,9 @@ if(TARGET zcsr_ui)
   add_executable(templates_paint_test tests/test_templates_paint.c)
   target_link_libraries(templates_paint_test PRIVATE zcsr_uim_templates zcsr_uim_page_view)
   add_test(NAME uim_templates_paint_contract COMMAND templates_paint_test)
+  add_executable(page_theme_test tests/test_page_theme.c)
+  target_link_libraries(page_theme_test PRIVATE zcsr_uim_page_view)
+  add_test(NAME uim_page_theme_contract COMMAND page_theme_test)
   if(TARGET zcsr_ui_menu)
     target_link_libraries(zcsr_ui_menu PUBLIC zcsr_uim_page_view)
   endif()
