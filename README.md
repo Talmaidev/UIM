@@ -1,6 +1,6 @@
 # UIM
 
-Version: 1.0.0 (internal). The `main` branch is the canonical history; no release tag is currently published.
+Version: 1.0.0.
 
 UIM is the smallest essential core mainstream component manager used by ZCSR
 runtime and editor: it owns the smallest reusable components and their built-in
@@ -35,12 +35,10 @@ This README uses these words with exactly one meaning:
 | `zcsr_ui_menu` | Reusable menu component built only when `ZCSR_UIM_WITH_MENU` is on and the consumer provides the `zcsr_ui` target. Its interaction is a pure state machine; drawing goes through the UIM document (component manager / page) and the shared `zcsr_uim_page_view` Paint chain. Menu is not a setting page and the page manager never calls it. | `zcsr_ui_page_manager/include/zcsr_ui_page_manager/ui_menu.h` |
 | `zcsr_uim_page_view` | Shared UI document → neutral Paint page renderer (`uim_page_view.c` + `uim_page_render.c`; `uim_page_render` is the single UIM → Paint translator, `UIPageView` is per-owner). Built only when the consumer provides the `zcsr_ui` target; links `zcsr_uim`, `zcsr_ui`, `zcsr_glrender` (and `zcsr_ui_paint` / `zcsr_font` / `zcsr_assets` when those targets exist). | `uim_page_view.h`, `uim_page_render.h` |
 | `zcsr_uim_atoms` | Header-only atom kit: layout (incl. safe-area inset), theme + external role mapping, progress/tabs/dialog/toast/virtual list/grid, motion queue, rich text spans, 9-slice, composites (widget state/cooldown/confirm/toast/table), and host bridge (IME composition + clipboard). Each atom is also its own `zcsr_uim_atom_<name>` INTERFACE target. | `include/uim_*.h` |
-| `zcsr_uim_templates` | sample projects (`uim_templates.c`): competitive 3D HUD/lobby/party/loadout/rank/settings/keybind (7 pages), anime open-world party/character/inventory/wish/events (6 pages), card board/collection/deck builder (3 pages). Ordinary UIM document/component content, bilingual EN/ZH and Dark/Light; no engine or genre code in UIM core. | `templates/uim_templates.h` |
+| `zcsr_uim_templates` | Sample projects (`uim_templates.c`): competitive 3D HUD/lobby/party/loadout/rank/settings/keybind (7 pages), anime open-world party/character/inventory/wish/events (6 pages), card board/collection/deck builder (3 pages). Ordinary UIM document/component content, bilingual EN/ZH and Dark/Light; no engine or genre code in UIM core. | `templates/uim_templates.h` |
 
-`zcsr_uim_component` and `zcsr_uim_document` have explicit source lists. Do not
-replace them with `file(GLOB src/*.c)`: the component archive must stay free of
-page/node symbols, and the target boundary is guarded by
-`uim_component_boundary` / `uim_document_boundary` link tests.
+`zcsr_uim_component` 与 `zcsr_uim_document` 使用显式源文件列表；不要改为
+`file(GLOB src/*.c)`，以保持组件归档不包含 page/node 符号。
 
 **Compatibility note.** `uim_component_manager.h` still declares the page/node
 API for source compatibility, but those symbols are compiled only into
@@ -49,9 +47,7 @@ API for source compatibility, but those symbols are compiled only into
 ## ZCSR page view behavior
 
 `zcsr_uim_page_view` is built only inside a consumer build that provides the
-engine `zcsr_ui` target; standalone UIM stays engine-independent. The former
-interactive widget bridge is retired together with the engine widget state
-machines.
+engine `zcsr_ui` target; standalone UIM stays engine-independent.
 
 - `uim_page_render` is the single UIM document → neutral Paint translator; the
   engine consumes immutable draw data and owns only draw-only Paint primitives,
@@ -64,10 +60,7 @@ machines.
 - Host-side IME preedit/commit/cancel and clipboard copy/cut/paste request
   normalization live in the header-only `uim_host_bridge.h` over `uim_TextInput`;
   the platform host owns the event pump and OS clipboard.
-- Template pages must translate through this same path: `templates_paint_test`
-  builds every template page at 1080p/1440p/4K, DPR 1.0/1.25/1.5, Dark/Light and
-  checks a non-empty, clip-balanced Paint buffer. Real GL window/ASAN acceptance
-  and OS 125%/150% desktop screenshots are tracked separately.
+- Template pages translate through this same `uim_page_render` path to Paint.
 
 ## Component and preset boundary
 
@@ -186,10 +179,6 @@ lives in `zcsr/ui_text_edit.h` so there is exactly one decoder in the tree).
 
 Layout atom architecture and formulas: `docs/LAYOUT_ARCHITECTURE.md`.
 
-The settings page no longer keeps its private `strlen * 8 * scale` width helper
-or its space-only wrapper: it calls `uim_text_measure` / `uim_text_wrap`. ASCII
-widths are unchanged; CJK is now counted per glyph instead of three bytes.
-
 ## C++ consumption
 
 UIM is a C17 library (`LANGUAGES C`), but its public headers are also consumed
@@ -201,13 +190,8 @@ other C++ hosts). Two rules keep that safe:
 - headers avoid C-only constructs (compound literals, designated initializers,
   `_Generic`, VLAs, implicit `void*` conversions).
 
-`uim_cpp_consumer_contract` is the regression guard: a C++20 TU includes the
-UIM headers, calls the manager, text input, selection, input scale, layout,
-format and text-layout APIs, and links `zcsr_uim_component`. C++20 is the
-strictest probe, not a UIM requirement; `uim_cpp_consumer_cxx14_contract`
-compiles and links the same TU at C++14. Both targets are built only when UIM
-is the top-level project and a C++ compiler exists; adding UIM to a pure-C
-parent does not turn on `CXX` or require a C++ compiler.
+Public headers compile as C++14 and C++20 when a C++ compiler is available.
+Adding UIM to a pure-C parent does not enable `CXX` or require a C++ compiler.
 
 ## Build
 
@@ -215,13 +199,9 @@ UIM is portable C17 maintained against the ZCSR maintenance baseline:
 Windows 10+, macOS 15+, Android 13+ (API 33+), Linux 2026 / SteamOS current
 PC baseline. UIM owns no window or renderer, so OS-specific support is supplied
 by the host. A standalone configure uses CMake 3.16; the page-view target
-inherits the consumer's engine build requirements. Per-system backends,
-dependencies, verification evidence and unverified items are recorded in the
-single engine repository matrix:
-`zero-coupling-signal-router/docs/PLATFORM_VERIFICATION.md`. This repository's
-CI includes Linux and macOS jobs; a real build and run on each system is
-evidenced by that CI job and on-device verification, not by the Windows-side
-checkout.
+inherits the consumer's engine build requirements. Platform backends and system
+dependencies are documented in
+`zero-coupling-signal-router/docs/PLATFORM_VERIFICATION.md`.
 
 ### Workspace build entry
 
@@ -250,74 +230,28 @@ sets it `OFF`. `ZCSR_UIM_WITH_MENU` builds `zcsr_ui_menu`; menu is a separate
 component target, not a setting page. `ZCSR_ENGINE_INCLUDE` points at the engine
 `include/` directory; UIM does not add the engine as a subdirectory.
 
-## Test scope
+## Testing
 
-UIM CTest runs the core contract tests:
+构建后可用 CTest 运行当前配置注册的测试：
 
-- `page_manager`
-- `component_registry_contract`
-- `uim_geometry_presets_contract`
-- `uim_component_boundary`
-- `uim_document_boundary`
-- `uim_file_service_abi`
-- `uim_input_scale_contract`
-- `uim_text_input_contract`
-- `uim_game_dpi_contract`
-- `uim_selection_contract`
-- `uim_atoms_contract`
-- `uim_atoms_stress_contract`
-- `uim_value_model_contract`
-- `uim_runtime_session_contract`
-- `uim_edit_channel_contract`
-- `uim_layout_document_contract`
-- `uim_dpi_input_contract`
-- `uim_golden_tests`
-- `uim_cpp_consumer_contract` (only when a C++ compiler is available)
-- `uim_cpp_consumer_cxx14_contract` (same condition)
+```sh
+ctest --test-dir <build> --output-on-failure
+```
 
-That standalone result does **not** cover the document-driven settings page
-rendering or consumer-only menu/page-view targets. Those tests are registered
-only when UIM is added to a consumer build that already provides the `zcsr_ui`
-target (for example `zcsr_runtime` or `zcsr_editor`):
+## 1.0 Scope
 
-- `settings_v2` (when `settings_v2_test` exists)
-- `settings_baseline` (when `settings_baseline_test` exists)
-- `menu` (when `menu_test` exists)
-
-`settings_baseline` aligns the v2 document-driven page against the frozen
-Golden snapshot (rows, kinds, defaults and button bounds); it never constructs
-or renders the retired self-drawn settings page. Runtime's shell-level settings
-routing test is registered separately in `zcsr_runtime` and requires
-`ZCSR_RUNTIME_WITH_SETTINGS_PAGE=ON`.
-
-## Release 1.0 boundary
-
-- Page textures in `uim_page_view.c` load through the committed
-  `zcsr_assets_texture()` API. The experimental zero-heap
-  `zcsr_assets_texture_with_buffers()` alternative and its 40 MB private
-  `image_encoded`/`image_arena` buffers are not part of 1.0.
-- `zcsr_uim_project` owns persisted UI document content; the editor owns the
-  live editing document; the setting page container owns setting page identity
-  and visibility, while settings-page source composes rows from component
-  instances; runtime owns the single window, loop and input pump. Do not create a
-  second window or renderer inside a UI document or setting page.
-- Text editing state is part of UIM 1.0 (`uim_text_input.h`): buffer, caret,
-  selection, focus baseline, commit/revert and typed value handoff, all covered
-  by `uim_text_input_contract`. Glyph rendering, IME candidate windows and the
-  editor/player viewport hit-to-caret bridge are still host responsibilities;
-  a page may carry `builtin.text_input` and an editor may edit its value, but
-  no UI page renders a live text field until the engine text API is committed
-  and tested. DPI conversion is likewise host-supplied through
-  `uim_input_scale.h`; UIM still does not create a window, change DPI awareness
-  or touch the OS pointer driver.
+- `uipage_view` 通过 `zcsr_assets_texture()` 加载页面纹理。
+- `zcsr_uim_project` 持久化 UI 文档；editor 持有实时编辑文档；setting page container 持有设置页实例的身份与可见性，并由设置页源码使用组件实例组合行；runtime 持有窗口、主循环与输入泵。不要在 UI 文档或设置页内创建第二个窗口或渲染器。
+- 文本编辑状态由 `uim_text_input.h` 提供：缓冲区、光标/选区、焦点基线、提交/恢复与类型化值交接。字形渲染、IME 候选窗口和 editor/player 视口到光标的映射由宿主负责。
+- DPI 换算由宿主通过 `uim_input_scale.h` 提供；UIM 不创建窗口、不修改系统 DPI 感知、不操作 OS 指针驱动。
 
 ## Theme data, drag-and-drop and templates
 
-- **Theme data (`uim_theme_data.h`)**：解析 `.zcstheme` key/value 数据（`uim_theme_data_parse`），以 key 级稀疏覆盖初始化主题（`uim_theme_init_with_data`）。`uim_theme.h` 暴露 `ui_scale`、`base_font_px`、`metrics[]` 以及 `uim_theme_init_scaled`、`uim_theme_metric`；`uim_types.h` 提供 `uim_ERR_FULL`。
-- **Drag and drop (`uim_drag_drop.h`)**：拖放目标、吸附模式 NONE/RECT/POINT、插入索引与取消语义。
-- **Tower-defense template**：`uim_template_build_tower_defense` 构建塔防页面（`td_hud`、`td_build`、`td_tower`、`td_result`），`uim_template_tower_defense_page_manifest` 暴露页面清单。
-- **Card drag targets**：`uim_template_card_drag_targets` 将 card 模板的槽位/手牌映射为 `uim_drag_drop` 目标。
-- **Page view theme binding**：`UIPageView` 按值持有 `uim_Theme`（创建时为默认 Dark）。`uipage_view_set_theme()` 复制主题（传 `NULL` 复位默认 Dark）并作废构建缓存；`uipage_view_theme()` 返回绑定主题。节点未显式设置颜色属性时，翻译器按主题角色解析默认的 surface/text/accent 颜色；节点显式颜色属性优先。
+- **主题数据 (`uim_theme_data.h`)**：`uim_theme_data_parse` 解析 `.zcstheme` 的 key/value 数据；`uim_theme_init_with_data` 按 key 稀疏覆盖初始化主题。`uim_theme.h` 提供 `ui_scale`、`base_font_px`、`metrics[]`、`uim_theme_init_scaled` 与 `uim_theme_metric`。
+- **拖放 (`uim_drag_drop.h`)**：拖放目标、吸附模式 `NONE`/`RECT`/`POINT`、插入索引与取消。
+- **塔防模板**：`uim_template_build_tower_defense` 构建 `td_hud`、`td_build`、`td_tower`、`td_result` 页面；`uim_template_tower_defense_page_manifest` 返回页面清单。
+- **卡牌拖放目标**：`uim_template_card_drag_targets` 将 card 模板的槽位和手牌注册为 `uim_drag_drop` 目标。
+- **页面主题绑定**：`uipage_view_set_theme()` 为 `UIPageView` 绑定 `uim_Theme`（传 `NULL` 恢复默认 Dark），`uipage_view_theme()` 读取当前主题。节点未显式设置颜色时使用主题角色的默认颜色；显式颜色属性优先。
 
 ## License
 
