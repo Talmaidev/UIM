@@ -257,13 +257,21 @@ if(UNIX AND NOT APPLE)
   endforeach()
 endif()
 
+# Page-level interaction host: consumes the document/component model and the
+# header-only atoms; zero engine/GL dependency.
+add_library(zcsr_uim_widget_host STATIC src/uim_widget_host.c)
+target_include_directories(zcsr_uim_widget_host PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_link_libraries(zcsr_uim_widget_host PUBLIC zcsr_uim_document zcsr_uim_atoms)
+
 # Sample template projects: ordinary UIM pages built through
 # the public document/component API; no engine/editor/genre code in UIM core.
 add_library(zcsr_uim_templates STATIC templates/uim_templates.c)
 target_include_directories(zcsr_uim_templates PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/templates>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
-target_link_libraries(zcsr_uim_templates PUBLIC zcsr_uim_project zcsr_uim_atoms)
+target_link_libraries(zcsr_uim_templates PUBLIC zcsr_uim_project zcsr_uim_atoms zcsr_uim_widget_host)
 if(ZCSR_ENGINE_INCLUDE)
   target_include_directories(zcsr_uim_atom_text_layout INTERFACE
       $<BUILD_INTERFACE:${ZCSR_ENGINE_INCLUDE}>)
@@ -273,6 +281,7 @@ target_link_libraries(zcsr_uim_atoms INTERFACE ${UIM_ATOM_TARGETS})
 
 # --- Install / export package -------------------------------------------------
 set(UIM_INSTALL_TARGETS zcsr_uim zcsr_uim_component zcsr_uim_document zcsr_uim_project
+    zcsr_uim_widget_host zcsr_uim_templates
     ${UIM_ATOM_TARGETS} zcsr_uim_atoms)
 if(ZCSR_UIM_WITH_PAGE_MANAGER)
   list(APPEND UIM_INSTALL_TARGETS zcsr_ui_page_manager)
@@ -475,6 +484,12 @@ add_test(NAME uim_drag_drop_contract COMMAND drag_drop_test)
 add_executable(templates_test tests/test_templates.c)
 target_link_libraries(templates_test PRIVATE zcsr_uim_templates)
 add_test(NAME uim_templates_contract COMMAND templates_test)
+add_executable(widget_host_test tests/test_widget_host.c)
+target_link_libraries(widget_host_test PRIVATE zcsr_uim_widget_host)
+add_test(NAME uim_widget_host_contract COMMAND widget_host_test)
+add_executable(templates_host_test tests/test_templates_host.c)
+target_link_libraries(templates_host_test PRIVATE zcsr_uim_templates zcsr_uim_widget_host)
+add_test(NAME uim_templates_widget_host_contract COMMAND templates_host_test)
 add_executable(card_drag_test tests/test_card_drag.c)
 target_link_libraries(card_drag_test PRIVATE zcsr_uim_templates)
 add_test(NAME uim_card_template_drag COMMAND card_drag_test)
@@ -635,6 +650,12 @@ if(TARGET zcsr_ui)
   add_executable(page_theme_test tests/test_page_theme.c)
   target_link_libraries(page_theme_test PRIVATE zcsr_uim_page_view)
   add_test(NAME uim_page_theme_contract COMMAND page_theme_test)
+  add_executable(page_scroll_test tests/test_page_scroll.c)
+  target_link_libraries(page_scroll_test PRIVATE zcsr_uim_page_view)
+  add_test(NAME uim_page_scroll_contract COMMAND page_scroll_test)
+  add_executable(page_image_test tests/test_page_image.c)
+  target_link_libraries(page_image_test PRIVATE zcsr_uim_page_view)
+  add_test(NAME uim_page_image_contract COMMAND page_image_test)
   if(TARGET zcsr_ui_menu)
     target_link_libraries(zcsr_ui_menu PUBLIC zcsr_uim_page_view)
   endif()

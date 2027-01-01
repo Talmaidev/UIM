@@ -30,6 +30,15 @@
 #define UIPAGE_DEFAULT_FONT_SIZE 14.0f
 #define UIPAGE_GLYPH_CAP 256u
 #define UIPAGE_GLYPH_BYTES (128u * 128u)
+#define UIPAGE_SCROLL_CAP 32u
+#define UIPAGE_SCROLL_KEY_CAP 96u
+#define UIPAGE_CHILD_SORT_CAP 256u
+
+typedef struct UIPageScrollEntry {
+    char key[UIPAGE_SCROLL_KEY_CAP];
+    float offset_x;
+    float offset_y;
+} UIPageScrollEntry;
 
 /* Per-codepoint resolved metric, cached under the current font handle. */
 typedef struct uim_glyph_metric {
@@ -115,6 +124,10 @@ struct UIPageView {
     /* Theme bound to this view (default Dark preset at create). Role colors
      * feed the translator defaults when a node has no explicit color property. */
     uim_Theme theme;
+
+    /* Scroll offsets keyed by scroll-view node stable key. */
+    UIPageScrollEntry scrolls[UIPAGE_SCROLL_CAP];
+    size_t scroll_count;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -302,15 +315,26 @@ typedef struct {
     float scale;
     float ox;
     float oy;
+    float tx;
+    float ty;
 } TranslateCtx;
 
 static ZCSR_Rect client_rect(const uim_NodeInfo* info, TranslateCtx* ctx, bool is_root) {
     ZCSR_Rect r;
-    r.x = info->local_rect.x * ctx->scale + (is_root ? ctx->ox : 0.0f);
-    r.y = info->local_rect.y * ctx->scale + (is_root ? ctx->oy : 0.0f);
+    r.x = info->local_rect.x * ctx->scale + (is_root ? ctx->ox : 0.0f) + ctx->tx;
+    r.y = info->local_rect.y * ctx->scale + (is_root ? ctx->oy : 0.0f) + ctx->ty;
     r.width = info->local_rect.width * ctx->scale;
     r.height = info->local_rect.height * ctx->scale;
     return r;
+}
+
+static const UIPageScrollEntry* scroll_for_key(const UIPageView* view, const char* key) {
+    size_t i;
+    if (!view || !key || key[0] == '\0') return NULL;
+    for (i = 0u; i < view->scroll_count; ++i) {
+        if (strcmp(view->scrolls[i].key, key) == 0) return &view->scrolls[i];
+    }
+    return NULL;
 }
 
 /* Resolve one codepoint through the engine font and cache the metric under the
@@ -657,18 +681,32 @@ static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) 
         case UIR_C_IMAGE: {
             UIPageResource* res = NULL;
             zcsr_paint_texture_slot slot;
+            ZCSR_Rect dst = rect;
+            ZCSR_Rect uv = { 0.0f, 0.0f, 1.0f, 1.0f };
             if (asset != NULL) res = resource_ensure(ctx->view, ctx->renderer, asset);
-            if (res == NULL) break;
+            if (res == NULL) {
+                /* Headless / missing texture fallback: a visible placeholder block. */
+                ZCSR_Color ph = fg;
+                ph.a = 0.16f;
+                (void)zcsr_paint_append_fill_rect(ctx->paint, &rect, ph,
+                                                  ZCSR_PAINT_BLEND_SOURCE_OVER);
+                (void)zcsr_paint_append_stroke_rect(ctx->paint, &rect, 1.0f, fg,
+                                                    ZCSR_PAINT_BLEND_SOURCE_OVER);
+                break;
+            }
+            if (res != NULL)
+                uipage_view_image_fit((uint32_t)variant, (float)res->source_w,
+                                      (float)res->source_h, rect, &dst, &uv);
             memset(&slot, 0, sizeof(slot));
             slot.texture = res->handle;
-            slot.uv_rect = (ZCSR_Rect){ 0.0f, 0.0f, 1.0f, 1.0f };
+            slot.uv_rect = uv;
             slot.filter = ZCSR_PAINT_FILTER_LINEAR;
             slot.color_space = ZCSR_COLOR_SPACE_DISPLAY;
             slot.source_w = res->source_w;
             slot.source_h = res->source_h;
             slot.has_alpha = true;
             slot.tint = fg;
-            (void)zcsr_paint_append_texture(ctx->paint, &rect, &slot);
+            (void)zcsr_paint_append_texture(ctx->paint, &dst, &slot);
             break;
         }
         case UIR_C_SCROLL_VIEW: {
@@ -879,12 +917,51 @@ static void translate_node(TranslateCtx* ctx, uim_NodeId node_id, bool is_root) 
     }
 
     {
-        size_t idx = 0u;
+        /* Stable z-order traversal: ascending z_order, then child_order, then
+         * document enumeration index as the final tie-breaker. */
+        typedef struct UIPageChildRef {
+            uim_NodeId id;
+            int32_t z_order;
+            uint32_t child_order;
+            size_t seq;
+        } UIPageChildRef;
+        UIPageChildRef refs[UIPAGE_CHILD_SORT_CAP];
+        size_t n = 0u, idx = 0u, k;
         uim_NodeInfo child;
-        while (uim_node_get_child(ctx->manager, node_id, idx, &child) == uim_OK) {
-            translate_node(ctx, child.id, false);
+        float saved_tx = ctx->tx, saved_ty = ctx->ty;
+        const UIPageScrollEntry* scroll = scroll_for_key(ctx->view, info.stable_key);
+
+        while (n < UIPAGE_CHILD_SORT_CAP &&
+               uim_node_get_child(ctx->manager, node_id, idx, &child) == uim_OK) {
+            refs[n].id = child.id;
+            refs[n].z_order = child.z_order;
+            refs[n].child_order = child.child_order;
+            refs[n].seq = idx;
+            ++n;
             ++idx;
         }
+        for (k = 1u; k < n; ++k) {
+            UIPageChildRef cur = refs[k];
+            size_t j = k;
+            while (j > 0u) {
+                const UIPageChildRef* prev = &refs[j - 1u];
+                bool greater = prev->z_order > cur.z_order ||
+                               (prev->z_order == cur.z_order && prev->child_order > cur.child_order) ||
+                               (prev->z_order == cur.z_order && prev->child_order == cur.child_order &&
+                                prev->seq > cur.seq);
+                if (!greater) break;
+                refs[j] = *prev;
+                --j;
+            }
+            refs[j] = cur;
+        }
+        if (scroll != NULL) {
+            ctx->tx -= scroll->offset_x;
+            ctx->ty -= scroll->offset_y;
+        }
+        for (k = 0u; k < n; ++k) translate_node(ctx, refs[k].id, false);
+        ctx->tx = saved_tx;
+        ctx->ty = saved_ty;
     }
 
     if (type == UIR_C_SCROLL_VIEW || type == UIR_C_VIRTUAL_GRID) {
@@ -932,6 +1009,71 @@ bool uipage_view_set_theme(UIPageView* view, const uim_Theme* theme) {
 
 const uim_Theme* uipage_view_theme(const UIPageView* view) {
     return view != NULL ? &view->theme : NULL;
+}
+
+uim_Result uipage_view_set_scroll(UIPageView* view, const char* node_stable_key,
+                                  float offset_x, float offset_y) {
+    size_t i;
+    if (view == NULL || node_stable_key == NULL || node_stable_key[0] == '\0' ||
+        strlen(node_stable_key) >= UIPAGE_SCROLL_KEY_CAP ||
+        !isfinite(offset_x) || !isfinite(offset_y)) {
+        return uim_ERR_ARGUMENT;
+    }
+    for (i = 0u; i < view->scroll_count; ++i) {
+        if (strcmp(view->scrolls[i].key, node_stable_key) == 0) {
+            view->scrolls[i].offset_x = offset_x;
+            view->scrolls[i].offset_y = offset_y;
+            cache_invalidate(view);
+            return uim_OK;
+        }
+    }
+    if (view->scroll_count >= UIPAGE_SCROLL_CAP) return uim_ERR_FULL;
+    snprintf(view->scrolls[view->scroll_count].key,
+             sizeof(view->scrolls[view->scroll_count].key), "%s", node_stable_key);
+    view->scrolls[view->scroll_count].offset_x = offset_x;
+    view->scrolls[view->scroll_count].offset_y = offset_y;
+    ++view->scroll_count;
+    cache_invalidate(view);   /* scroll table is part of the build cache key */
+    return uim_OK;
+}
+
+uim_Result uipage_view_clear_scroll(UIPageView* view) {
+    if (view == NULL) return uim_ERR_ARGUMENT;
+    view->scroll_count = 0u;
+    cache_invalidate(view);
+    return uim_OK;
+}
+
+void uipage_view_image_fit(uint32_t variant, float source_w, float source_h,
+                           ZCSR_Rect target, ZCSR_Rect* out_dst, ZCSR_Rect* out_uv) {
+    ZCSR_Rect dst = target;
+    ZCSR_Rect uv = { 0.0f, 0.0f, 1.0f, 1.0f };
+    if ((variant == 1u || variant == 2u) && source_w > 0.0f && source_h > 0.0f &&
+        target.width > 0.0f && target.height > 0.0f) {
+        float sx = target.width / source_w;
+        float sy = target.height / source_h;
+        if (variant == 1u) {
+            float s = sx < sy ? sx : sy;
+            dst.width = source_w * s;
+            dst.height = source_h * s;
+            dst.x = target.x + (target.width - dst.width) * 0.5f;
+            dst.y = target.y + (target.height - dst.height) * 0.5f;
+            uv = (ZCSR_Rect){ 0.0f, 0.0f, 1.0f, 1.0f };
+        } else {
+            float s = sx > sy ? sx : sy;
+            float dw = source_w * s;
+            float dh = source_h * s;
+            float uw = target.width / dw;
+            float uh = target.height / dh;
+            uv.x = (1.0f - uw) * 0.5f;
+            uv.y = (1.0f - uh) * 0.5f;
+            uv.width = uw;
+            uv.height = uh;
+            dst = target;
+        }
+    }
+    if (out_dst) *out_dst = dst;
+    if (out_uv) *out_uv = uv;
 }
 
 bool uipage_view_set_project_root(UIPageView* view, const char* root) {
@@ -1066,6 +1208,92 @@ static uint64_t build_cache_key(uim_PageId page, int w, int h, float dpi) {
     return key;
 }
 
+static uint64_t document_hash_mix(uint64_t h, uint64_t v) {
+    h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    return h;
+}
+
+static uint64_t document_hash_float(uint64_t h, float f) {
+    uint32_t bits = 0u;
+    if (!isfinite(f)) f = 0.0f;
+    memcpy(&bits, &f, sizeof(bits));
+    return document_hash_mix(h, (uint64_t)bits);
+}
+
+static uint64_t document_hash_string(uint64_t h, const char* s, size_t n) {
+    size_t i;
+    for (i = 0u; i < n; ++i)
+        h = document_hash_mix(h, (uint64_t)(unsigned char)s[i]);
+    return document_hash_mix(h, (uint64_t)n);
+}
+
+/* Hash document geometry, flags and component property overrides so a cached
+ * buffer is never reused after an in-place property/geometry mutation. */
+static uint64_t document_hash(UIM_ComponentManager* manager, uim_PageId page) {
+    uint64_t h = 1469598103934665603ULL;
+    size_t count = 0u, i;
+    if (uim_page_get_node_count(manager, page, &count) != uim_OK) return h;
+    h = document_hash_mix(h, (uint64_t)count);
+    for (i = 0u; i < count; ++i) {
+        uim_NodeInfo info;
+        size_t cc = 0u, k;
+        if (uim_page_get_node_at(manager, page, i, &info) != uim_OK) continue;
+        h = document_hash_mix(h, (uint64_t)info.id);
+        h = document_hash_float(h, info.local_rect.x);
+        h = document_hash_float(h, info.local_rect.y);
+        h = document_hash_float(h, info.local_rect.width);
+        h = document_hash_float(h, info.local_rect.height);
+        h = document_hash_mix(h, (uint64_t)(info.visible ? 1u : 0u));
+        h = document_hash_mix(h, (uint64_t)(info.enabled ? 1u : 0u));
+        h = document_hash_mix(h, (uint64_t)(uint32_t)info.z_order);
+        h = document_hash_mix(h, (uint64_t)info.child_order);
+        h = document_hash_mix(h, (uint64_t)info.action_id);
+        if (info.stable_key != NULL)
+            h = document_hash_string(h, info.stable_key, strlen(info.stable_key));
+        if (uim_node_component_count(manager, info.id, &cc) == uim_OK) {
+            for (k = 0u; k < cc; ++k) {
+                uim_ComponentInstanceInfo ci;
+                size_t pc = 0u, p;
+                if (uim_node_component_get_at(manager, info.id, k, &ci) != uim_OK) continue;
+                h = document_hash_mix(h, (uint64_t)ci.type_id);
+                if (uim_component_instance_property_count(manager, ci.instance_id, &pc) != uim_OK)
+                    continue;
+                for (p = 0u; p < pc; ++p) {
+                    uim_PropertyId pid = 0u;
+                    uim_Value v;
+                    if (uim_component_instance_property_get_at(manager, ci.instance_id,
+                                                               p, &pid, &v) != uim_OK)
+                        continue;
+                    h = document_hash_mix(h, (uint64_t)pid);
+                    h = document_hash_mix(h, (uint64_t)v.type);
+                    switch (v.type) {
+                        case uim_VALUE_STRING:
+                            if (v.as.string.data != NULL)
+                                h = document_hash_string(h, v.as.string.data, v.as.string.size);
+                            break;
+                        case uim_VALUE_INT64:
+                            h = document_hash_mix(h, (uint64_t)v.as.integer);
+                            break;
+                        case uim_VALUE_FLOAT64: {
+                            double dv = v.as.real;
+                            uint64_t bits = 0u;
+                            memcpy(&bits, &dv, sizeof(bits));
+                            h = document_hash_mix(h, bits);
+                            break;
+                        }
+                        case uim_VALUE_BOOL:
+                            h = document_hash_mix(h, (uint64_t)(v.as.boolean ? 1u : 0u));
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            }
+        }
+    }
+    return h;
+}
+
 bool uipage_view_build_paint(UIPageView* view, UIM_ComponentManager* manager,
                              uim_PageId page, int x, int y, int w, int h,
                              zcsr_paint_buffer** out_buffer,
@@ -1110,6 +1338,13 @@ bool uipage_view_build_paint(UIPageView* view, UIM_ComponentManager* manager,
     target.root_clip.height = (float)h;
 
     key = build_cache_key(page, w, h, target.dpi_scale);
+    key = document_hash_mix(key, document_hash(manager, page));
+    for (size_t si = 0u; si < view->scroll_count; ++si) {
+        key = document_hash_string(key, view->scrolls[si].key,
+                                   strlen(view->scrolls[si].key));
+        key = document_hash_float(key, view->scrolls[si].offset_x);
+        key = document_hash_float(key, view->scrolls[si].offset_y);
+    }
 
     /* DPI/page/viewport-keyed build cache: a matching key reuses the finalized
      * buffer; any mismatch invalidates and rebuilds. */
@@ -1132,6 +1367,8 @@ bool uipage_view_build_paint(UIPageView* view, UIM_ComponentManager* manager,
     ctx.scale = scale;
     ctx.ox = ox;
     ctx.oy = oy;
+    ctx.tx = 0.0f;
+    ctx.ty = 0.0f;
 
     translate_node(&ctx, root, true);
 

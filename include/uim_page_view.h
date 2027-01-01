@@ -78,6 +78,23 @@ bool uipage_view_set_project_root(UIPageView* view, const char* root);
 bool uipage_view_set_theme(UIPageView* view, const uim_Theme* theme);
 const uim_Theme* uipage_view_theme(const UIPageView* view);
 
+/* Scroll table: per-view scroll offsets keyed by a scroll-view node's stable
+ * key. The translator shifts only the subtree of a matching node by
+ * (-offset_x, -offset_y); the scroll-view node's own rect and clip stay put.
+ * Changing the table invalidates the build cache. clear_scroll removes all
+ * entries. 按 scroll-view 节点的 stable key 记录滚动偏移；只平移该节点子树，
+ * 节点自身矩形与裁剪不变；修改会作废构建缓存。 */
+uim_Result uipage_view_set_scroll(UIPageView* view, const char* node_stable_key,
+                                  float offset_x, float offset_y);
+uim_Result uipage_view_clear_scroll(UIPageView* view);
+
+/* Pure Image fit math shared by the translator and headless contract tests.
+ * variant 0 = stretch (full target, full UV), 1 = contain (letterboxed), 2 =
+ * cover (target rect, centered source crop). Source size 0 leaves stdout
+ * untouched (stretch). 纯函数：计算 Image 三种 variant 的目标矩形与归一化 UV。 */
+void uipage_view_image_fit(uint32_t variant, float source_w, float source_h,
+                           ZCSR_Rect target, ZCSR_Rect* out_dst, ZCSR_Rect* out_uv);
+
 /* Runtime-supplied DPI scale (physical pixels per logical unit, > 0). The view
  * never hard-codes 1.0: the runtime host supplies it per window/frame. Changing
  * the value invalidates the layout/render caches on the next render; the only

@@ -129,3 +129,8 @@ the canonical history with no release tag currently published.
 
 2026-12-30
 - Unix consumers of header-only atoms now inherit libm through zcsr_uim_atom_* INTERFACE targets (fixes composites and other atom test links on Linux)
+
+2026-12-31
+- widget host: `include/uim_widget_host.h` + `src/uim_widget_host.c` (hit testing, click dispatch, button/toggle/tab state, progress cooldown, CJK text measure); template click now delegates to the host; 4 CTest contracts `uim_widget_host_contract`, `uim_templates_widget_host_contract`, `uim_page_scroll_contract`, `uim_page_image_contract`
+- page view: `uipage_view_set_scroll`/`uipage_view_clear_scroll` return `uim_Result` (max 32 scroll entries, `uim_ERR_FULL` when exceeded); theme role resolution covers all widgets
+- templates: tower-defense pages carry >=20 paint commands per page; paint contract renders all four templates across Dark/Light

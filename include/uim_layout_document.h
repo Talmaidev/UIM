@@ -2,15 +2,15 @@
 #define UIM_LAYOUT_DOCUMENT_H
 /* UIM layout document: versioned, neutral layout model.
  *
- * The layout document is a versioned authoritative resource (plan C4 /
- * layout_document.md). It stores structure, layout geometry, anchor
- * constraints, style token references, visibility/order, Action bindings and
+ * The layout document is a versioned authoritative resource. It stores
+ * structure, layout geometry, anchor constraints, style token references,
+ * visibility/order, Action bindings and
  * initial display metadata. Business/current setting values never live here
  * (DEC-SETTINGS-VALUES-SEPARATION). Action bindings are stored as strings;
  * the host registry resolves them to uim_ActionId at instantiation time
  * (DEC-ACTION-STRING-ID).
  *
- * 布局文档是带版本的权威资源（契约 C4 / layout_document.md）。只存结构、
+ * 布局文档是带版本的权威资源。只存结构、
  * 几何、锚点约束、样式令牌引用、可见性/顺序、Action 绑定与初始呈现元数据；
  * 业务当前值不进文档。Action 绑定存字符串，实例化时由宿主注册表解析为
  * uim_ActionId。
@@ -85,7 +85,7 @@ typedef enum uim_LayoutSeverity {
     UIM_DIAG_ERROR
 } uim_LayoutSeverity;
 
-/* Fallback classification (plan: Resource / Format / Feature / Content).
+/* Fallback classification: Resource / Format / Feature / Content.
  * 降级分类：资源 / 格式 / 特性 / 内容。 */
 typedef enum uim_LayoutFallback {
     UIM_FALLBACK_NONE = 0,

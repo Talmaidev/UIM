@@ -6,6 +6,7 @@
 #include "uim_composites.h"
 #include "uim_motion_queue.h"
 #include "uim_virtual_grid.h"
+#include "uim_widget_host.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -954,6 +955,10 @@ static void td_hud(TplCtx *c) {
     (void)t_label(c, "td.hud.speed", 860, 24, 200, 30, 6, L(c, "SPEED x1", "倍速 x1"));
     (void)t_button(c, "td.hud.pause", 1120, 24, 120, 36, 7, L(c, "Pause", "暂停"), false, 101u);
     (void)t_button(c, "td.hud.next_wave", 1080, 656, 176, 44, 7, L(c, "Next Wave", "下一波"), true, 102u);
+    /* HUD status cards (paint density + readable run state). */
+    (void)t_frame(c, "td.hud.phase", 24, 124, 260, 74, 5, L(c, "PHASE: PREP", "阶段：准备"), c->elevated);
+    (void)t_frame(c, "td.hud.timer", 296, 124, 220, 74, 5, L(c, "NEXT WAVE 00:12", "下一波 00:12"), c->elevated);
+    (void)t_frame(c, "td.hud.map", 528, 124, 300, 74, 5, L(c, "MAP: GREEN VALLEY", "地图：翠谷"), c->elevated);
 }
 
 static void td_build(TplCtx *c) {
@@ -965,6 +970,10 @@ static void td_build(TplCtx *c) {
     (void)t_button(c, "td.build.frost", 40, 532, 288, 48, 7, L(c, "Frost Tower  70", "冰塔  70"), false, 203u);
     (void)t_button(c, "td.build.cancel", 40, 620, 288, 44, 7, L(c, "Cancel", "取消"), false, 204u);
     (void)t_grid_panel(c, "td.build.grid", 400, 120, 560, 560, 4, c->surface);
+    (void)t_frame(c, "td.build.info", 400, 700, 560, 74, 5, L(c, "SELECT A CELL TO BUILD", "选择格子建造"), c->elevated);
+    (void)t_label(c, "td.build.hint.gold", 992, 140, 360, 28, 5, L(c, "Each tower spends gold on placement.", "每座塔放置时扣除金币。"));
+    (void)t_label(c, "td.build.hint.target", 992, 176, 360, 28, 5, L(c, "Click a tower to inspect its targeting.", "点击防御塔查看目标策略。"));
+    (void)t_panel(c, "td.build.tips_bg", 976, 120, 420, 120, 4, c->elevated);
 }
 
 static void td_tower(TplCtx *c) {
@@ -977,6 +986,9 @@ static void td_tower(TplCtx *c) {
     (void)t_toggle(c, "td.tower.targeting", 896, 290, 320, 34, 7, L(c, "Prefer Strongest", "优先最强"), false);
     (void)t_button(c, "td.tower.upgrade", 896, 344, 150, 44, 7, L(c, "Upgrade  60", "升级  60"), true, 301u);
     (void)t_button(c, "td.tower.sell", 1062, 344, 150, 44, 7, L(c, "Sell  45", "出售  45"), false, 302u);
+    (void)t_label(c, "td.tower.level", 896, 400, 320, 26, 6, L(c, "Level 2  /  Max 5", "等级 2 / 上限 5"));
+    (void)t_label(c, "td.tower.total_spent", 896, 428, 320, 26, 6, L(c, "Total spent: 90", "累计投入：90"));
+    (void)t_label(c, "td.tower.refund", 896, 456, 320, 26, 6, L(c, "Sell refunds 50%", "出售返还 50%"));
 }
 
 static void td_result(TplCtx *c) {
@@ -986,6 +998,14 @@ static void td_result(TplCtx *c) {
     (void)t_label(c, "td.result.gold", 380, 300, 520, 32, 9, L(c, "Gold earned: 250", "获得金币：250"));
     (void)t_button(c, "td.result.next", 520, 440, 240, 48, 9, L(c, "Next Level", "下一关"), true, 401u);
     (void)t_button(c, "td.result.retry", 520, 496, 240, 44, 9, L(c, "Retry", "重试"), false, 402u);
+    (void)t_frame(c, "td.result.stats", 380, 344, 520, 78, 8, L(c, "WAVE SUMMARY", "波次总结"), c->elevated);
+    (void)t_label(c, "td.result.waves", 392, 392, 150, 22, 9, L(c, "Waves: 10 / 10", "波次：10 / 10"));
+    (void)t_label(c, "td.result.kills", 552, 392, 150, 22, 9, L(c, "Kills: 48", "击杀：48"));
+    (void)t_label(c, "td.result.lives", 712, 392, 170, 22, 9, L(c, "Lives: 18 / 20", "生命：18 / 20"));
+    (void)t_label(c, "td.result.time", 392, 420, 150, 22, 9, L(c, "Time: 03:42", "用时：03:42"));
+    (void)t_label(c, "td.result.towers", 552, 420, 150, 22, 9, L(c, "Towers: 6", "建塔：6"));
+    (void)t_label(c, "td.result.combo", 712, 420, 170, 22, 9, L(c, "Best combo: 12", "最高连击：12"));
+    (void)t_label(c, "td.result.rank", 520, 222, 240, 22, 9, L(c, "RANK: S", "评级：S"));
 }
 
 uim_Result uim_template_build_tower_defense(UIM_ComponentManager *manager,
@@ -1061,97 +1081,14 @@ static bool t_interactive_type(uint32_t type) {
 
 uim_Result uim_template_click(UIM_ComponentManager *manager, uim_PageId page,
                               float x, float y, char *out_key, size_t out_key_cap) {
-    size_t count = 0u, i, best = (size_t)-1;
-    int best_z = -2147483647;
-    uim_NodeInfo pick, info;
-    uim_ComponentInstanceInfo ci;
-    uim_Value v;
+    uim_WidgetHost host;
+    uim_Result rc;
     if (!manager || page == uim_PAGE_INVALID) return uim_ERR_ARGUMENT;
-    if (uim_page_get_node_count(manager, page, &count) != uim_OK) return uim_ERR_NOT_FOUND;
-    for (i = 0u; i < count; ++i) {
-        uim_NodeInfo candidate;
-        uim_ComponentInstanceInfo cinst;
-        if (uim_page_get_node_at(manager, page, i, &candidate) != uim_OK) continue;
-        if (!candidate.visible || !candidate.enabled) continue;
-        if (uim_node_component_get_at(manager, candidate.id, 0u, &cinst) != uim_OK) continue;
-        if (!t_interactive_type(cinst.type_id) || !t_point_in_rect(&candidate.local_rect, x, y)) continue;
-        if (candidate.z_order > best_z) { best_z = candidate.z_order; best = i; }
-    }
-    if (best == (size_t)-1) return uim_ERR_NOT_FOUND;
-    if (uim_page_get_node_at(manager, page, best, &pick) != uim_OK ||
-        uim_node_component_get_at(manager, pick.id, 0u, &ci) != uim_OK)
-        return uim_ERR_NOT_FOUND;
-    if (out_key && out_key_cap > 0u) {
-        (void)snprintf(out_key, out_key_cap, "%s", pick.stable_key ? pick.stable_key : "");
-    }
-    switch (ci.type_id) {
-    case uim_COMPONENT_BUTTON:
-        if (pick.action_id != 0u) (void)uim_user_action(manager, pick.id, uim_value_int(1));
-        return uim_OK;
-    case uim_COMPONENT_TOGGLE: {
-        bool checked = false;
-        if (uim_component_instance_get_property(manager, ci.instance_id, uim_PROPERTY_CHECKED, &v) == uim_OK &&
-            v.type == uim_VALUE_BOOL) checked = v.as.boolean;
-        (void)uim_component_instance_set_property(manager, ci.instance_id, uim_PROPERTY_CHECKED,
-                                                  uim_value_bool(!checked));
-        return uim_OK;
-    }
-    case uim_COMPONENT_SLIDER: {
-        double minv = 0.0, maxv = 100.0, value;
-        double frac = (x - pick.local_rect.x) / (pick.local_rect.width > 0.0f ? pick.local_rect.width : 1.0f);
-        if (frac < 0.0) frac = 0.0;
-        if (frac > 1.0) frac = 1.0;
-        if (uim_component_instance_get_property(manager, ci.instance_id, uim_PROPERTY_MIN, &v) == uim_OK &&
-            (v.type == uim_VALUE_FLOAT64 || v.type == uim_VALUE_INT64))
-            minv = v.type == uim_VALUE_FLOAT64 ? v.as.real : (double)v.as.integer;
-        if (uim_component_instance_get_property(manager, ci.instance_id, uim_PROPERTY_MAX, &v) == uim_OK &&
-            (v.type == uim_VALUE_FLOAT64 || v.type == uim_VALUE_INT64))
-            maxv = v.type == uim_VALUE_FLOAT64 ? v.as.real : (double)v.as.integer;
-        value = minv + (maxv - minv) * frac;
-        (void)uim_component_instance_set_property(manager, ci.instance_id, uim_PROPERTY_VALUE,
-                                                  uim_value_float(value));
-        return uim_OK;
-    }
-    case uim_COMPONENT_TABS: {
-        const char *labels = NULL;
-        size_t pos, n = 1u, idx;
-        double frac = (x - pick.local_rect.x) / (pick.local_rect.width > 0.0f ? pick.local_rect.width : 1.0f);
-        if (uim_component_instance_get_property(manager, ci.instance_id, uim_PROPERTY_TEXT, &v) == uim_OK &&
-            v.type == uim_VALUE_STRING && v.as.string.data != NULL) {
-            labels = v.as.string.data;
-            for (pos = 0u; labels[pos] != '\0'; ++pos) if (labels[pos] == '|') ++n;
-        }
-        if (frac < 0.0) frac = 0.0;
-        if (frac >= 1.0) frac = 0.999999;
-        idx = (size_t)(frac * (double)n);
-        if (idx >= n) idx = n - 1u;
-        (void)uim_component_instance_set_property(manager, ci.instance_id, uim_PROPERTY_VALUE,
-                                                  uim_value_float((double)idx));
-        return uim_OK;
-    }
-    case uim_COMPONENT_STEPPER: {
-        double value = 0.0, step = 1.0, minv = 0.0, maxv = 100.0;
-        float rel = (x - pick.local_rect.x) / (pick.local_rect.width > 0.0f ? pick.local_rect.width : 1.0f);
-        if (uim_component_instance_get_property(manager, ci.instance_id, uim_PROPERTY_VALUE, &v) == uim_OK &&
-            v.type == uim_VALUE_FLOAT64) value = v.as.real;
-        if (uim_component_instance_get_property(manager, ci.instance_id, uim_PROPERTY_STEP, &v) == uim_OK &&
-            v.type == uim_VALUE_FLOAT64) step = v.as.real;
-        if (uim_component_instance_get_property(manager, ci.instance_id, uim_PROPERTY_MIN, &v) == uim_OK &&
-            v.type == uim_VALUE_FLOAT64) minv = v.as.real;
-        if (uim_component_instance_get_property(manager, ci.instance_id, uim_PROPERTY_MAX, &v) == uim_OK &&
-            v.type == uim_VALUE_FLOAT64) maxv = v.as.real;
-        if (rel < 0.28f) value -= step;
-        else if (rel > 0.72f) value += step;
-        if (value < minv) value = minv;
-        if (value > maxv) value = maxv;
-        (void)uim_component_instance_set_property(manager, ci.instance_id, uim_PROPERTY_VALUE,
-                                                  uim_value_float(value));
-        return uim_OK;
-    }
-    default:
-        break;
-    }
-    return uim_ERR_NOT_FOUND;
+    rc = uim_widget_host_init(&host, manager, page);
+    if (rc != uim_OK) return rc == uim_ERR_NOT_FOUND ? uim_ERR_NOT_FOUND : rc;
+    rc = uim_widget_host_click(&host, x, y, out_key, out_key_cap);
+    uim_widget_host_shutdown(&host);
+    return rc;
 }
 
 uim_Result uim_template_tick_cooldowns(UIM_ComponentManager *manager, uim_PageId page, float dt) {

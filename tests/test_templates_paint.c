@@ -30,7 +30,8 @@ static int build_and_scan(uim_TemplateLang lang, uim_ThemeMode mode, int tpl, si
     if (uim_component_manager_create(&cfg, &m) != uim_OK) return 0;
     if ((tpl == 0 ? uim_template_build_combat(m, lang, mode, &entry) :
          tpl == 1 ? uim_template_build_anime(m, lang, mode, &entry) :
-                    uim_template_build_card(m, lang, mode, &entry)) != uim_OK) {
+         tpl == 2 ? uim_template_build_card(m, lang, mode, &entry) :
+                    uim_template_build_tower_defense(m, lang, mode, &entry)) != uim_OK) {
         uim_component_manager_destroy(m);
         return 0;
     }
@@ -69,11 +70,12 @@ int main(void) {
     int tpl, mi; size_t s, pi, n;
     int checked = 0;
     (void)build_and_scan;
-    for (tpl = 0; tpl < 3; ++tpl) {
+    for (tpl = 0; tpl < 4; ++tpl) {
         for (pi = 0u; ; ++pi) {
             const char *key = tpl == 0 ? uim_template_combat_page_manifest(pi) :
                               tpl == 1 ? uim_template_anime_page_manifest(pi) :
-                                         uim_template_card_page_manifest(pi);
+                              tpl == 2 ? uim_template_card_page_manifest(pi) :
+                                         uim_template_tower_defense_page_manifest(pi);
             if (!key) break;
             for (s = 0u; s < 3u; ++s) {
                 for (mi = 0; mi < 2; ++mi) {
@@ -89,7 +91,7 @@ int main(void) {
         }
     }
     n = (size_t)checked;
-    printf("templates paint: %zu page renders checked (3 templates, 3 resolutions, DPR 1/1.25/1.5, Dark/Light)\n", n);
+    printf("templates paint: %d page renders checked (4 templates, 3 resolutions, DPR 1/1.25/1.5, Dark/Light, EN/ZH)\n", checked);
     if (failures == 0) { printf("OK: template pages through UIM->Paint\n"); return 0; }
     printf("%d failure(s)\n", failures);
     return 1;
